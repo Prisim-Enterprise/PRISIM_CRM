@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { allowedPages, canOpen } from './lib/pages';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
+import { SpeedInsights } from '@vercel/speed-insights/react';
 import '@fontsource-variable/inter-tight';
 import './index.css';
 import { AuthProvider, useAuth } from './lib/auth';
@@ -124,5 +125,6 @@ createRoot(document.getElementById('root')!).render(
           </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>
+    <SpeedInsights />
   </StrictMode>,
 );
