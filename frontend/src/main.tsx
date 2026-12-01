@@ -4,11 +4,11 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { allowedPages, canOpen } from './lib/pages';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Toaster } from 'sonner';
-import { SpeedInsights } from '@vercel/speed-insights/react';
 import '@fontsource-variable/inter-tight';
 import './index.css';
 import { AuthProvider, useAuth } from './lib/auth';
 import Layout from './components/Layout';
+import PageSpeed from './components/PageSpeed';
 import { Spinner } from './components/ui';
 import Login, { ForgotPassword, NoAccess, SetPassword } from './pages/Login';
 import Dashboard from './pages/Dashboard';
@@ -123,8 +123,8 @@ createRoot(document.getElementById('root')!).render(
             <App />
             <Toaster richColors position="top-right" />
           </AuthProvider>
+          <PageSpeed />
       </BrowserRouter>
     </QueryClientProvider>
-    <SpeedInsights />
   </StrictMode>,
 );
