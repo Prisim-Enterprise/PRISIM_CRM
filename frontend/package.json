@@ -12,6 +12,7 @@
     "@fontsource-variable/inter-tight": "^5.3.0",
     "@supabase/supabase-js": "^2.119.0",
     "@tanstack/react-query": "^5.80.0",
+    "@vercel/speed-insights": "^2.1.1",
     "clsx": "^2.1.1",
     "date-fns": "^4.1.0",
     "lucide-react": "^0.500.0",
