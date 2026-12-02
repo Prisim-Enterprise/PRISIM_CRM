@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, CalendarClock, KanbanSquare, MessageSquareText, Shield, Plug, ScrollText,
   Bell, BellRing, LogOut, Menu, UserCog, Volume2, VolumeX, X, Archive,
   Building2, Clapperboard, TrendingUp, MessagesSquare, BarChart3, Calculator, ChevronDown, FileText,
-  ReceiptText, Megaphone,
+  ReceiptText, Megaphone, DatabaseBackup,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -89,8 +89,8 @@ function NotificationBell() {
           <div className="scroll-thin max-h-[60vh] overflow-y-auto">
             {!data?.items.length && <p className="px-4 py-8 text-center text-sm text-slate-500">You're all caught up.</p>}
             {data?.items.map((n) => (
-              <button key={n.id} onClick={() => openItem(n)} className={clsx('block w-full border-b border-slate-50 px-4 py-2.5 text-left hover:bg-slate-50', !n.readAt && 'bg-indigo-50/60', n.type === 'announcement' && 'border-l-4 border-l-indigo-500')}>
-                <p className={clsx('text-sm', !n.readAt ? 'font-semibold text-slate-900' : 'text-slate-700')}>{n.type === 'announcement' && <Megaphone className="mr-1.5 inline h-4 w-4 text-indigo-600" aria-label="Announcement" />}{n.title}</p>
+              <button key={n.id} onClick={() => openItem(n)} className={clsx('block w-full border-b border-slate-50 px-4 py-2.5 text-left hover:bg-slate-50', !n.readAt && 'bg-indigo-50/60', (n.type === 'announcement' || n.type === 'backup.reminder') && 'border-l-4 border-l-indigo-500')}>
+                <p className={clsx('text-sm', !n.readAt ? 'font-semibold text-slate-900' : 'text-slate-700')}>{n.type === 'announcement' && <Megaphone className="mr-1.5 inline h-4 w-4 text-indigo-600" aria-label="Announcement" />}{n.type === 'backup.reminder' && <DatabaseBackup className="mr-1.5 inline h-4 w-4 text-indigo-600" aria-label="Backup reminder" />}{n.title}</p>
                 {n.body && <p className="mt-0.5 line-clamp-2 text-xs text-slate-500">{n.body}</p>}
                 <p className="mt-0.5 text-[11px] text-slate-400">{ago(n.createdAt)}</p>
               </button>

@@ -10,6 +10,7 @@ import { TaskReminders, TasksModule } from '../tasks/tasks';
 import { MessagesModule, MessagesService } from '../messages/messages';
 import { NotificationsService } from '../notifications/notifications';
 import { AlertsModule, LeadAlerts } from '../alerts/alerts';
+import { BackupReminder } from './backup-reminder';
 import { JOBS_KEY, jobsDue, QUICK_JOBS_EVERY_MS, QUICK_JOBS_KEY } from './heartbeat';
 
 /**
@@ -49,7 +50,7 @@ export class JobsController {
   private log = new Logger('Jobs');
   constructor(
     private prisma: PrismaService, private followUps: FollowUpReminders, private tasks: TaskReminders, private sync: LeadSyncService,
-    private messages: MessagesService, private leadAlerts: LeadAlerts,
+    private messages: MessagesService, private leadAlerts: LeadAlerts, private backupReminder: BackupReminder,
   ) {}
 
   @Public()
@@ -68,6 +69,7 @@ export class JobsController {
       overdueTasks: () => this.tasks.overdue(),
       purgeMessages: () => this.messages.purge(),
       reconcile: () => this.sync.reconcile(),
+      backupReminder: () => this.backupReminder.run(now),
     };
     const names = jobsDue(now);
     // allSettled: one failing job must not hide the others or stop the heartbeat.
@@ -81,5 +83,5 @@ export class JobsController {
   }
 }
 
-@Module({ imports: [FollowUpsModule, TasksModule, IntegrationsModule, MessagesModule, AlertsModule], controllers: [JobsController], providers: [QuickJobs] })
+@Module({ imports: [FollowUpsModule, TasksModule, IntegrationsModule, MessagesModule, AlertsModule], controllers: [JobsController], providers: [QuickJobs, BackupReminder] })
 export class JobsModule {}

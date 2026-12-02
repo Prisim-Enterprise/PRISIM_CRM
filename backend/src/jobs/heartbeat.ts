@@ -6,12 +6,13 @@ export const JOBS_KEY = 'jobs';
 /** Ticks arrive every minute; after this long without one, reminders and syncs have stopped. */
 export const TICK_STALE_MS = 5 * 60_000;
 
-export type JobName = 'followUps' | 'leadAlerts' | 'leadSync' | 'overdueTasks' | 'purgeMessages' | 'reconcile';
+export type JobName = 'followUps' | 'leadAlerts' | 'leadSync' | 'overdueTasks' | 'purgeMessages' | 'reconcile' | 'backupReminder';
 
 /** Which jobs a tick at this moment should run. */
 export function jobsDue(now: Date): JobName[] {
   const jobs: JobName[] = ['followUps', 'leadAlerts', 'leadSync'];
-  if (now.getUTCMinutes() % 10 === 0) jobs.push('overdueTasks', 'purgeMessages');
+  // The backup reminder only sends on its day (see backup-reminder.ts); checking every ten minutes is enough.
+  if (now.getUTCMinutes() % 10 === 0) jobs.push('overdueTasks', 'purgeMessages', 'backupReminder');
   if (now.getUTCHours() === 21 && now.getUTCMinutes() === 0) jobs.push('reconcile'); // 02:30 IST
   return jobs;
 }

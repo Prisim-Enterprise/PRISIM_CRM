@@ -7,7 +7,7 @@ const KEY = 'prisim-alert-sound';
 /** Alert types that chime. Everything else only shows in the bell and as a desktop notification. */
 export const LOUD_TYPES = new Set([
   'lead.new', 'lead.imported', 'lead.assigned', 'lead.stale', 'lead.escalated', 'lead.resubmitted',
-  'followup.reminder', 'followup.overdue', 'followup.escalated', 'task.overdue',
+  'followup.reminder', 'followup.overdue', 'followup.escalated', 'task.overdue', 'backup.reminder',
 ]);
 
 export const soundEnabled = () => {
