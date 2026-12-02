@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { AuditService } from '../common/audit.service';
 import { AuthUser, CurrentUser } from '../common/current-user';
 import { PrismaService } from '../prisma/prisma.service';
@@ -11,6 +11,8 @@ const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? val
 export class AnnouncementDto {
   @Transform(trim) @IsString() @MinLength(1, { message: 'Add a title' }) @MaxLength(120) title: string;
   @Transform(trim) @IsString() @MinLength(1, { message: 'Write the message' }) @MaxLength(5000) message: string;
+  /** Who it goes to. Left out, it goes to everyone. */
+  @IsOptional() @IsArray() @ArrayMinSize(1, { message: 'Choose at least one person' }) @ArrayMaxSize(2000) @IsUUID('all', { each: true }) userIds?: string[];
 }
 
 const sender = { select: { id: true, fullName: true } } as const;
@@ -36,7 +38,12 @@ export class AnnouncementsService {
 
   async send(u: AuthUser, dto: AnnouncementDto) {
     this.assertSuperAdmin(u);
-    const people = await this.prisma.user.findMany({ where: this.audience(u), select: { id: true } });
+    const chosen = dto.userIds ? [...new Set(dto.userIds)] : null;
+    // Both must hold, so choosing people never lets in anyone outside the audience (such as the sender).
+    const people = await this.prisma.user.findMany({ where: { AND: [this.audience(u), ...(chosen ? [{ id: { in: chosen } }] : [])] }, select: { id: true } });
+    // Someone chosen who can't receive it (deactivated or removed since the page loaded, or the sender):
+    // stop, rather than quietly leave them out.
+    if (chosen && people.length !== chosen.length) throw new BadRequestException('Some of the people chosen can no longer receive announcements. Refresh the page and choose again.');
     if (!people.length) throw new BadRequestException('There is no one else to send this to yet');
     // All or nothing: nobody is left out because something failed halfway.
     const a = await this.prisma.$transaction(async (tx) => {
@@ -48,7 +55,7 @@ export class AnnouncementsService {
       });
       return created;
     });
-    await this.audit.record({ actorId: u.id, action: 'announcement.sent', entityType: 'announcement', entityId: a.id, after: { title: a.title, recipients: people.length } });
+    await this.audit.record({ actorId: u.id, action: 'announcement.sent', entityType: 'announcement', entityId: a.id, after: { title: a.title, recipients: people.length, everyone: !chosen } });
     return { id: a.id, recipients: people.length };
   }
 
@@ -81,6 +88,19 @@ export class AnnouncementsService {
       orderBy: { announcement: { createdAt: 'desc' } }, take: 100,
     });
     return rows.map((r) => ({ ...r.announcement, acknowledgedAt: r.acknowledgedAt }));
+  }
+
+  /** Who an announcement can go to: everyone with an active account except the sender. */
+  async people(u: AuthUser) {
+    this.assertSuperAdmin(u);
+    const rows = await this.prisma.user.findMany({
+      where: this.audience(u), orderBy: { fullName: 'asc' },
+      select: { id: true, fullName: true, team: { select: { name: true } }, teamMemberships: { select: { team: { select: { name: true } } } }, roles: { select: { role: { select: { name: true } } } } },
+    });
+    return rows.map((p) => ({
+      id: p.id, name: p.fullName, roles: p.roles.map((r) => r.role.name),
+      teams: [...new Set([...(p.team ? [p.team.name] : []), ...p.teamMemberships.map((m) => m.team.name)])],
+    }));
   }
 
   /** Everything sent, with who has and hasn't acknowledged it. */
@@ -129,6 +149,7 @@ export class AnnouncementsController {
   constructor(private svc: AnnouncementsService) {}
 
   @Get('pending') pending(@CurrentUser() u: AuthUser) { return this.svc.pending(u.id); }
+  @Get('people') people(@CurrentUser() u: AuthUser) { return this.svc.people(u); }
   @Get('mine') mine(@CurrentUser() u: AuthUser) { return this.svc.mine(u); }
   @Get() sent(@CurrentUser() u: AuthUser) { return this.svc.sent(u); }
   @Post() send(@CurrentUser() u: AuthUser, @Body() dto: AnnouncementDto) { return this.svc.send(u, dto); }
