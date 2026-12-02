@@ -1,5 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
-import { TasksService } from './tasks';
+import { doneMonthWhere, TasksService } from './tasks';
 
 // Who may put other people on a task.
 describe('TasksService assigning work', () => {
@@ -24,5 +24,30 @@ describe('TasksService assigning work', () => {
   });
   it('still lets manage-all assign anyone', async () => {
     await expect(assign(['tasks.manage.all'], ['stranger'])).resolves.toBeUndefined();
+  });
+});
+
+describe('Done resets each month', () => {
+  it('keeps every unfinished task, and only done tasks finished that month (India time)', () => {
+    const w = doneMonthWhere('2026-12') as { OR: [unknown, { status: string; OR: { completedAt?: { gte: Date; lt: Date } }[] }] };
+    expect(w.OR[0]).toEqual({ status: { not: 'DONE' } });
+    const r = w.OR[1].OR[0].completedAt!;
+    expect(r.gte.toISOString()).toBe('2026-11-30T18:30:00.000Z');
+    expect(r.lt.toISOString()).toBe('2026-12-31T18:30:00.000Z');
+    expect((doneMonthWhere('2026-12') as { OR: { OR?: { completedAt: unknown }[] }[] }).OR[1].OR![1]).toMatchObject({ completedAt: null });
+  });
+});
+
+describe('Done month in the task filters', () => {
+  it('accepts YYYY-MM only', async () => {
+    const { plainToInstance } = await import('class-transformer');
+    const { validate } = await import('class-validator');
+    const { TaskQuery } = await import('./tasks');
+    const bad = async (doneMonth: string) => (await validate(plainToInstance(TaskQuery, { doneMonth }))).length > 0;
+    expect(await bad('2026-12')).toBe(false);
+    expect(await bad('2026-01')).toBe(false);
+    expect(await bad('2026-13')).toBe(true);
+    expect(await bad('dddd-12')).toBe(true);
+    expect(await bad('2026-1')).toBe(true);
   });
 });

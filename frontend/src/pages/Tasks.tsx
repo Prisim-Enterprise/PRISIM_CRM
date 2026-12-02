@@ -13,6 +13,9 @@ import { PRIORITY, TASK_STATUS, ago, fmtBytes, fmtDate, fmtDateTime, toLocalInpu
 import {
   Avatar, Badge, Button, Card, Drawer, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table, Td, Textarea, Th,
 } from '../components/ui';
+import { monthLabel } from './accounting/shared';
+
+const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 
 interface Person { id: string; fullName: string }
 interface TaskRow {
@@ -470,6 +473,8 @@ export default function Tasks() {
   const [priority, setPriority] = useState('');
   const [search, setSearch] = useState('');
   const [due, setDue] = useState(sp.get('due') ?? '');
+  // Done starts fresh each month; unfinished tasks always show until they are done.
+  const [doneMonth, setDoneMonth] = useState(thisMonth());
   const [creating, setCreating] = useState(false);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [mobileCol, setMobileCol] = useState('TODO');
@@ -480,7 +485,7 @@ export default function Tasks() {
   };
   useEffect(() => { const o = sp.get('open'); if (o && o !== openId) qc.setQueryData(['open-task'], o); }, [sp]); // eslint-disable-line
 
-  const q = { assignee, priority, search, due };
+  const q = { assignee, priority, search, due, doneMonth };
   const { data, isLoading } = useQuery({ queryKey: ['tasks', q], queryFn: () => api.get<TaskRow[]>('/tasks', q) });
 
   const move = async (taskId: string, status: string, beforeId?: string) => {
@@ -513,7 +518,7 @@ export default function Tasks() {
         className={clsx('flex min-w-0 snap-start flex-col rounded-xl bg-slate-100/50 p-2.5 transition', dragOver === col && 'bg-indigo-50 ring-2 ring-indigo-300')}>
         {!mobile && (
           <div className="mb-2.5 flex items-center justify-between gap-2 px-1">
-            <span className="flex min-w-0 items-center gap-2 truncate text-xs font-semibold uppercase tracking-wide text-slate-600"><span className={clsx('h-2 w-2 shrink-0 rounded-full', TASK_STATUS[col].dot)} />{TASK_STATUS[col].label}</span>
+            <span className="flex min-w-0 items-center gap-2 truncate text-xs font-semibold uppercase tracking-wide text-slate-600"><span className={clsx('h-2 w-2 shrink-0 rounded-full', TASK_STATUS[col].dot)} />{TASK_STATUS[col].label}{col === 'DONE' && <span className="font-normal normal-case tracking-normal text-slate-500">· {doneMonth ? monthLabel(doneMonth, true) : 'all time'}</span>}</span>
             <span className="rounded-full bg-surface px-2 text-xs text-slate-500">{items.length}</span>
           </div>
         )}
@@ -524,7 +529,8 @@ export default function Tasks() {
                 onMove={(status) => move(t.id, status)} />
             </div>
           ))}
-          {!items.length && mobile && <p className="py-8 text-center text-sm text-slate-500">No tasks in {TASK_STATUS[col].label.toLowerCase()}.</p>}
+          {!items.length && col === 'DONE' && doneMonth && <p className="py-8 text-center text-sm text-slate-500">Nothing finished in {monthLabel(doneMonth, true)} yet.</p>}
+          {!items.length && mobile && !(col === 'DONE' && doneMonth) && <p className="py-8 text-center text-sm text-slate-500">No tasks in {TASK_STATUS[col].label.toLowerCase()}.</p>}
           {col === 'TODO' && <button onClick={() => setCreating(true)} className="rounded-lg border border-dashed border-slate-300 py-2 text-sm text-slate-500 hover:border-indigo-400 hover:text-indigo-700"><Plus className="inline h-4 w-4" /> Add task</button>}
         </div>
       </div>
@@ -558,6 +564,12 @@ export default function Tasks() {
         <Select value={due} onChange={(e) => setDue(e.target.value)} className="col-span-2 w-full sm:w-40">
           <option value="">Any due date</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due this week</option>
         </Select>
+        <div className="col-span-2 flex items-center gap-2 text-sm text-slate-600 sm:col-span-1" title="Done shows tasks finished in this month. Tasks not done yet always show.">
+          <span className="shrink-0">Done in</span>
+          <Input type="month" value={doneMonth} max={thisMonth()} onChange={(e) => setDoneMonth(e.target.value)} className="w-full sm:w-44" aria-label="Show done tasks finished in" />
+          {doneMonth ? <Button variant="ghost" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setDoneMonth('')}>All months</Button>
+            : <Button variant="ghost" size="sm" className="shrink-0 whitespace-nowrap" onClick={() => setDoneMonth(thisMonth())}>This month</Button>}
+        </div>
       </div>
 
       {isLoading ? <Spinner /> : view === 'board' ? (

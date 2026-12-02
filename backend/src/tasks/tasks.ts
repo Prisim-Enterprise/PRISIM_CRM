@@ -6,7 +6,7 @@ import { FileUpload } from '../common/file-upload';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
-  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsNumber, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateIf,
+  ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsEnum, IsIn, IsNumber, IsOptional, IsString, IsUUID, Matches, MaxLength, MinLength, ValidateIf,
 } from 'class-validator';
 import { Prisma, TaskPriority, TaskStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,12 +15,12 @@ import { AuditService } from '../common/audit.service';
 import { AuthUser, CurrentUser } from '../common/current-user';
 import { NotificationsService } from '../notifications/notifications';
 import { MAX_UPLOAD_BYTES, StorageService } from '../common/storage.service';
-import { localDayRange, addDays } from '../common/time';
+import { localDayRange, addDays, localWallTimeToUtc } from '../common/time';
 
 const toArray = ({ value }: { value: unknown }) =>
   value === undefined || value === '' ? undefined : Array.isArray(value) ? value : String(value).split(',');
 
-class TaskQuery {
+export class TaskQuery {
   @IsOptional() @IsString() assignee?: string; // "me" | "unassigned" | id
   @IsOptional() @IsUUID() teamId?: string;
   @IsOptional() @IsUUID() leadId?: string;
@@ -30,6 +30,8 @@ class TaskQuery {
   @IsOptional() @IsIn(['overdue', 'today', 'week']) due?: string;
   @IsOptional() @IsString() search?: string;
   @IsOptional() @IsIn(['true', 'false']) createdByMe?: string;
+  /** YYYY-MM: Done shows only tasks finished that month. Unfinished tasks always show, whatever the month. */
+  @IsOptional() @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'doneMonth must be YYYY-MM' }) doneMonth?: string;
 }
 
 class CreateTaskDto {
@@ -100,6 +102,16 @@ const listInclude = {
 } satisfies Prisma.TaskInclude;
 
 const TERMINAL: TaskStatus[] = ['DONE'];
+/**
+ * Done starts empty each month: finished tasks show in the month they were finished (business timezone).
+ * Tasks not yet done are never filtered out, so they carry on into the next month until they are finished.
+ * Tasks finished before completedAt was recorded fall back to when they were last changed.
+ */
+export function doneMonthWhere(month: string): Prisma.TaskWhereInput {
+  const [y, m] = month.split('-').map(Number);
+  const range = { gte: localWallTimeToUtc(y, m, 1), lt: localWallTimeToUtc(y, m + 1, 1) };
+  return { OR: [{ status: { not: 'DONE' } }, { status: 'DONE', OR: [{ completedAt: range }, { completedAt: null, updatedAt: range }] }] };
+}
 /** Everyone on a task: the assignees list, or the single assignee for rows written before it existed. */
 const peopleOn = (t: { assigneeId: string | null; assignees?: { userId: string }[] }) =>
   t.assignees?.length ? t.assignees.map((a) => a.userId) : t.assigneeId ? [t.assigneeId] : [];
@@ -181,6 +193,7 @@ export class TasksService {
     if (q.clientId) and.push({ clients: { some: { clientId: q.clientId } } });
     if (q.status?.length) and.push({ status: { in: q.status } });
     if (q.priority?.length) and.push({ priority: { in: q.priority } });
+    if (q.doneMonth) and.push(doneMonthWhere(q.doneMonth));
     if (q.search) {
       const n = Number(q.search.replace(/^PRS-/i, ''));
       and.push({ OR: [{ title: { contains: q.search, mode: 'insensitive' } }, ...(Number.isInteger(n) && n > 0 ? [{ number: n }] : [])] });
