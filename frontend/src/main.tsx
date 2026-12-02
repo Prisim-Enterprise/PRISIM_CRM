@@ -36,6 +36,7 @@ import AccountingSettings from './pages/accounting/Settings';
 import AccountingPayroll, { MyPayslip, MyPayslips, PayrollPayslipPage, PayrollRunPage, PayrollRunPayslipsPage } from './pages/accounting/Payroll';
 import Quotations, { QuotationEditor } from './pages/Quotations';
 import Announcements from './pages/Announcements';
+import Commission from './pages/Commission';
 import Profile from './pages/Profile';
 import AdminUsers from './pages/admin/Users';
 import AdminRoles from './pages/admin/Roles';
@@ -106,6 +107,7 @@ function App() {
         <Route path="feedback" element={<Feedback />} />
         <Route path="feedback/:id" element={<FeedbackDetail />} />
         <Route path="announcements" element={<Announcements />} />
+        <Route path="commission" element={<Commission />} />
         <Route path="profile" element={<Profile />} />
         <Route path="payslips" element={<MyPayslips />} />
         <Route path="payslips/:id" element={<MyPayslip />} />

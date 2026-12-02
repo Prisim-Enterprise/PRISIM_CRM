@@ -66,6 +66,10 @@ model User {
   notifications         Notification[]
   announcementsSent     Announcement[]       @relation("AnnouncementSender")
   announcementsReceived AnnouncementRecipient[]
+  commissionsEarned     Commission[]         @relation("CommissionSalesperson")
+  commissionsRecorded   Commission[]         @relation("CommissionRecorder")
+  commissionViewer      CommissionViewer?    @relation("CommissionViewerUser")
+  commissionViewersAdded CommissionViewer[]  @relation("CommissionViewerAddedBy")
   auditLogs             AuditLog[]
   clientsCreated        Client[]             @relation("ClientCreator")
   clientWorkCreated     ClientWork[]         @relation("ClientWorkCreator")
@@ -254,6 +258,7 @@ model Lead {
   followUps     FollowUp[]
   calls         CallLog[]
   tasks         Task[]
+  commissions   Commission[]
 
   @@unique([sourceId, externalLeadId])
   @@index([assignedUserId, status])
@@ -638,6 +643,7 @@ model Client {
   acctInvoiceFiles AcctInvoiceFile[]
   acctExpenses     AcctExpense[]
   seoAccounts      SeoAccount[]
+  commissions      Commission[]
   createdAt        DateTime          @default(now())
   updatedAt        DateTime          @updatedAt
 
@@ -759,6 +765,72 @@ model AnnouncementRecipient {
   @@id([announcementId, userId])
   @@index([userId, acknowledgedAt])
   @@map("announcement_recipients")
+}
+
+/// How the deal came in, which sets the rate: ads 5%, closed directly by the salesperson 10%.
+enum CommissionSource {
+  META_ADS
+  GOOGLE_ADS
+  DIRECT
+}
+
+/// Once when the client is onboarded, once for a particular deal, or for one month of a retainer.
+enum CommissionKind {
+  CLIENT
+  DEAL
+  MONTHLY
+}
+
+enum CommissionStatus {
+  PENDING
+  PAID
+}
+
+/// Commission earned by a salesperson for a client they converted. Recorded by a Super Admin.
+model Commission {
+  id            String           @id @default(uuid()) @db.Uuid
+  clientId      String           @db.Uuid
+  client        Client           @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  salespersonId String           @db.Uuid
+  salesperson   User             @relation("CommissionSalesperson", fields: [salespersonId], references: [id], onDelete: Restrict)
+  /// The lead it came from, when known.
+  leadId        String?          @db.Uuid
+  lead          Lead?            @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  source        CommissionSource
+  kind          CommissionKind
+  /// For MONTHLY: the month it is for, "2026-12".
+  period        String?
+  /// When the deal closed or the client was onboarded.
+  dealDate      DateTime         @db.Date
+  /// Before GST.
+  dealValue     Decimal          @db.Decimal(14, 2)
+  /// The percentage at the time it was recorded (5 or 10), kept so a later rule change doesn't alter it.
+  rate          Decimal          @db.Decimal(5, 2)
+  amount        Decimal          @db.Decimal(14, 2)
+  note          String?
+  status        CommissionStatus @default(PENDING)
+  paidOn        DateTime?        @db.Date
+  createdById   String           @db.Uuid
+  createdBy     User             @relation("CommissionRecorder", fields: [createdById], references: [id])
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  @@index([salespersonId, dealDate])
+  @@index([clientId])
+  @@index([dealDate])
+  @@map("commissions")
+}
+
+/// People a Super Admin has allowed to open the Commission tab. They only ever see their own commissions.
+/// Kept apart from roles and permissions, so only Super Admins can change who is on it.
+model CommissionViewer {
+  userId    String   @id @db.Uuid
+  user      User     @relation("CommissionViewerUser", fields: [userId], references: [id], onDelete: Cascade)
+  addedById String   @db.Uuid
+  addedBy   User     @relation("CommissionViewerAddedBy", fields: [addedById], references: [id])
+  createdAt DateTime @default(now())
+
+  @@map("commission_viewers")
 }
 
 model IntegrationConfig {

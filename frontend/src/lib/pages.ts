@@ -6,7 +6,8 @@
 const LIMITED_ROLES: Record<string, string[]> = {
   video_editor: ['/tasks', '/media'],
 };
-const ALWAYS = ['/profile', '/payslips', '/announcements'];
+// Commission is only shown to people a Super Admin has chosen; the page and server check that.
+const ALWAYS = ['/profile', '/payslips', '/announcements', '/commission'];
 
 /** The pages this person may open, or null when they are not limited. */
 export function allowedPages(roles: string[] | undefined): string[] | null {

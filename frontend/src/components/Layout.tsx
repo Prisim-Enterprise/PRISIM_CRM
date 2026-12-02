@@ -6,7 +6,7 @@ import {
   LayoutDashboard, Users, CalendarClock, KanbanSquare, MessageSquareText, Shield, Plug, ScrollText,
   Bell, BellRing, LogOut, Menu, UserCog, Volume2, VolumeX, X, Archive,
   Building2, Clapperboard, TrendingUp, MessagesSquare, BarChart3, Calculator, ChevronDown, FileText,
-  ReceiptText, Megaphone, DatabaseBackup,
+  ReceiptText, Megaphone, DatabaseBackup, HandCoins,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -17,6 +17,7 @@ import { ChatPopups } from './ChatPopups';
 import { desktopPermission, notifyDesktop, requestDesktop } from '../lib/desktopNotify';
 import { LOUD_TYPES, playAlertSound, setSoundEnabled, soundEnabled, unlockSoundOnFirstGesture } from '../lib/alertSound';
 import { allowedPages, canOpen } from '../lib/pages';
+import { useCommissionAccess } from '../pages/Commission';
 
 unlockSoundOnFirstGesture();
 
@@ -175,6 +176,7 @@ export default function Layout() {
   const myPayslips = useQuery({ queryKey: ['my-payslips'], queryFn: () => api.get<unknown[]>('/payroll/me/payslips'), staleTime: 5 * 60_000 });
 
   const allowed = allowedPages(me?.roles);
+  const commission = useCommissionAccess();
   const main = [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
     { to: '/leads', label: 'Leads', icon: Users },
@@ -186,6 +188,7 @@ export default function Layout() {
     { to: '/chat', label: 'Team chat', icon: MessagesSquare, badge: micUnread.data?.count },
     ...(can('reports.view.all') ? [{ to: '/reports', label: 'Reports', icon: BarChart3 }] : []),
     ...(can('quotations.manage') ? [{ to: '/quotations', label: 'Quotations', icon: FileText }] : []),
+    ...(commission.data?.canView ? [{ to: '/commission', label: 'Commission', icon: HandCoins }] : []),
     { to: '/announcements', label: 'Announcements', icon: Megaphone },
     { to: '/feedback', label: 'Feedback & Queries', icon: MessageSquareText },
     ...(myPayslips.data?.length ? [{ to: '/payslips', label: 'My payslips', icon: ReceiptText }] : []),
