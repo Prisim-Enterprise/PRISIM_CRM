@@ -83,6 +83,14 @@ body { @apply bg-slate-50 text-slate-800 antialiased; letter-spacing: -0.01em; }
   #invoice-print { position: static !important; left: auto !important; width: 100% !important; visibility: visible !important; }
   #invoice-print .invoice-copy { break-inside: avoid; }
   #invoice-print .invoice-next { break-before: page; }
+  /* Business report: white paper, and tables tight enough for every column to fit. */
+  html:has(#business-report), body:has(#business-report), body :has(#business-report), #business-report { background: #fff !important; }
+  #business-report * { box-shadow: none !important; }
+  #business-report .scroll-thin { overflow: visible !important; }
+  #business-report table { font-size: 10px; }
+  #business-report th, #business-report td { padding: 4px 6px; }
+  #business-report th { white-space: normal; font-size: 8.5px; letter-spacing: 0; }
+  #business-report .report-table > :first-child { break-after: avoid; padding: 6px; }
   /* One payslip per page. */
   #payslip-sheet .payslip-page { break-inside: avoid; }
 }

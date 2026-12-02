@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { REQUIRED_PERMS } from '../common/current-user';
 import { AccountingController } from './accounting.controller';
 import {
-  assertCanSubmit, csvCell, expenseWhere, fyLabel, invoicePrefix, invoiceStatus, invoiceTotals, InvoiceRow, MANAGE, nextInvoiceSequence,
+  assertCanSubmit, cancelFields, csvCell, expenseWhere, fyLabel, invoicePrefix, invoiceStatus, invoiceTotals, InvoiceRow, MANAGE, nextInvoiceSequence,
   projectFigures, reviewFields, shapeInvoice, SUBMIT,
 } from './shared';
 
@@ -79,6 +79,30 @@ describe('shapeInvoice', () => {
     const s = shapeInvoice(row, { stateCode: '29' }, '2026-11-17');
     expect(s).toMatchObject({ total: 1180, paid: 680, balance: 500, status: 'partial', date: '2026-11-01', dueDate: '2026-11-30', gstRate: 18 });
     expect(s.payments.map((p) => p.paidOn)).toEqual(['2026-11-05', '2026-11-06']);
+    // Cancelled: nothing is due, however much was paid or left.
+    expect(shapeInvoice({ ...row, cancelled: true }, { stateCode: '29' }, '2026-12-17')).toMatchObject({ total: 1180, balance: 0, status: 'cancelled' });
+  });
+});
+
+describe('cancelFields', () => {
+  const now = new Date('2026-12-01T10:00:00Z');
+  const earlier = new Date('2026-11-20T10:00:00Z');
+  const live = { cancelled: false, cancelledAt: null };
+
+  it('needs a reason to cancel', () => {
+    for (const cancelReason of [undefined, '', '   ']) expect(() => cancelFields(live, { cancelled: true, cancelReason }, now)).toThrow('Give the reason');
+    expect(cancelFields(live, { cancelled: true, cancelReason: ' Wrong client ' }, now)).toEqual({ cancelled: true, cancelReason: 'Wrong client', cancelledAt: now });
+  });
+  it('ordinary edits change nothing, even if a reason is sent', () => {
+    expect(cancelFields({ cancelled: true, cancelledAt: earlier }, {}, now)).toEqual({});
+    expect(cancelFields(live, { cancelReason: 'x' }, now)).toEqual({});
+  });
+  it('restoring clears the reason', () => {
+    expect(cancelFields({ cancelled: true, cancelledAt: earlier }, { cancelled: false }, now)).toEqual({ cancelled: false, cancelReason: null, cancelledAt: null });
+  });
+  it('correcting a reason keeps the original date, or leaves it blank if it was never recorded', () => {
+    expect(cancelFields({ cancelled: true, cancelledAt: earlier }, { cancelled: true, cancelReason: 'Duplicate' }, now).cancelledAt).toBe(earlier);
+    expect(cancelFields({ cancelled: true, cancelledAt: null }, { cancelled: true, cancelReason: 'Duplicate' }, now).cancelledAt).toBeNull();
   });
 });
 

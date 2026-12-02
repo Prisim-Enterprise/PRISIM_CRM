@@ -9,6 +9,7 @@ import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, 
 import {
   AccountingGate, dayLabel, Expense, INVOICE_STATUS, METHODS, PaymentMethod, Project, ProjectDetail, PROJECT_STATUS, ProjectStatus, rupees, todayIso,
 } from './shared';
+import { CancelReason } from './CancelledInvoices';
 import { ExpenseModal, ExpenseTable } from './Expenses';
 
 type Stage = 'lead' | 'meeting_scheduled' | 'met' | 'shoot_scheduled' | 'shooting' | 'shot' | 'completed' | 'cancelled';
@@ -254,7 +255,7 @@ function ProjectDetailPage() {
           </dl>
         </Card>
         <Card title="Payments received" className="lg:col-span-2">
-          {!p.payments.length && !p.invoices.some((i) => i.payments.length) ? <p className="p-4 text-sm text-slate-500">No payments received yet.</p> : (
+          {!p.payments.length && !p.invoices.some((i) => !i.cancelled && i.payments.length) ? <p className="p-4 text-sm text-slate-500">No payments received yet.</p> : (
             <Table>
               <thead><tr><Th>Date</Th><Th>From</Th><Th>Method</Th><Th>Note</Th><Th className="text-right">Amount</Th><Th /></tr></thead>
               <tbody>
@@ -276,15 +277,15 @@ function ProjectDetailPage() {
         </Card>
       </div>
 
-      <Card title={`Invoices (${p.invoices.length})`} actions={<Button size="sm" variant="secondary" onClick={newInvoice}><Plus className="h-3.5 w-3.5" />New invoice</Button>}>
+      <Card title={`Invoices (${p.invoices.filter((i) => !i.cancelled).length})`} actions={<Button size="sm" variant="secondary" onClick={newInvoice}><Plus className="h-3.5 w-3.5" />New invoice</Button>}>
         {!p.invoices.length ? <p className="p-4 text-sm text-slate-500">No invoices for this project yet.</p> : (
           <Table>
             <thead><tr><Th>Number</Th><Th>Date</Th><Th className="text-right">Total</Th><Th className="text-right">Balance</Th><Th>Status</Th></tr></thead>
             <tbody>{p.invoices.map((i) => (
               <tr key={i.id} className="hover:bg-slate-50">
                 <Td><Link to={`/accounting/invoices/${i.id}`} className="font-mono font-medium text-indigo-700 hover:underline">{i.number}</Link></Td>
-                <Td>{dayLabel(i.date)}</Td><Td className="text-right tabular-nums">{rupees(i.total)}</Td><Td className="text-right tabular-nums">{rupees(i.balance)}</Td>
-                <Td><Badge className={INVOICE_STATUS[i.status].color}>{INVOICE_STATUS[i.status].label}</Badge></Td>
+                <Td>{dayLabel(i.date)}</Td><Td className={clsx('text-right tabular-nums', i.cancelled && 'text-slate-400 line-through')}>{rupees(i.total)}</Td><Td className="text-right tabular-nums">{i.cancelled ? '—' : rupees(i.balance)}</Td>
+                <Td><Badge className={INVOICE_STATUS[i.status].color}>{INVOICE_STATUS[i.status].label}</Badge><CancelReason inv={i} /></Td>
               </tr>
             ))}</tbody>
           </Table>

@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuthUser, CurrentUser } from '../common/current-user';
 import { StorageService } from '../common/storage.service';
 import { FileUpload } from '../common/file-upload';
+import { AnnouncementsModule, AnnouncementsService } from '../announcements/announcements';
 import { ChatBackupController, ChatBackupService } from './chat-backup';
 
 /** A conversation: "everyone", or the other person's user id. */
@@ -232,11 +233,15 @@ export class MessagesReset {
 @ApiBearerAuth()
 @Controller('messages')
 export class MessagesController {
-  constructor(private svc: MessagesService) {}
+  constructor(private svc: MessagesService, private announcements: AnnouncementsService) {}
 
   @Get('threads') threads(@CurrentUser() u: AuthUser) { return this.svc.threads(u); }
   @Get('unread') unread(@CurrentUser() u: AuthUser) { return this.svc.unread(u); }
-  @Get('incoming') incoming(@CurrentUser() u: AuthUser, @Query() q: IncomingQuery) { return this.svc.incoming(u, q.after); }
+  /** Every open CRM tab calls this every few seconds, so announcements travel with it rather than adding another regular check. */
+  @Get('incoming') async incoming(@CurrentUser() u: AuthUser, @Query() q: IncomingQuery) {
+    const [messages, announcements] = await Promise.all([this.svc.incoming(u, q.after), this.announcements.pending(u.id)]);
+    return { ...messages, announcements };
+  }
   @Get() list(@CurrentUser() u: AuthUser, @Query() q: ThreadQuery) { return this.svc.list(u, q); }
   @Post('read') read(@CurrentUser() u: AuthUser, @Body() dto: ReadDto) { return this.svc.markRead(u, dto.with); }
   @Post() text(@CurrentUser() u: AuthUser, @Body() dto: TextDto) { return this.svc.sendText(u, dto); }
@@ -253,5 +258,5 @@ export class MessagesController {
   @Delete(':id') remove(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.svc.remove(u, id); }
 }
 
-@Module({ providers: [MessagesService, MessagesReset, ChatBackupService], controllers: [MessagesController, ChatBackupController], exports: [MessagesService] })
+@Module({ imports: [AnnouncementsModule], providers: [MessagesService, MessagesReset, ChatBackupService], controllers: [MessagesController, ChatBackupController], exports: [MessagesService] })
 export class MessagesModule {}

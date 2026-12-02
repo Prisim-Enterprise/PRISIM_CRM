@@ -13,7 +13,7 @@ const prisma = new PrismaClient();
       call_logs, follow_up_reschedules, follow_ups, lead_notes, lead_status_history, lead_assignments,
       task_activities, task_comments, task_checklist_items, attachments, tasks,
       feedback_responses, feedback, leads, lead_sources,
-      notifications, sync_row_errors, sync_logs, webhook_events, audit_logs, integration_configs
+      notifications, announcements, sync_row_errors, sync_logs, webhook_events, audit_logs, integration_configs
     RESTART IDENTITY CASCADE`);
   // Keep only Super Admin accounts; remove every other user and all teams.
   const keep = await prisma.user.findMany({

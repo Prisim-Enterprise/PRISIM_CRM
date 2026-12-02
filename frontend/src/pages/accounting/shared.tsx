@@ -53,10 +53,18 @@ export interface ShipTo { name: string; address: string; gstin: string; stateCod
 export interface Invoice {
   id: string; number: string; date: string; dueDate: string | null; clientId: string | null; clientName: string; clientDetails: ClientDetails;
   items: InvoiceItem[]; gstRate: number; notes: string | null; terms: string[]; preparedBy: string | null; cancelled: boolean;
+  /** Null on live invoices, and on ones cancelled before a reason was asked for. */
+  cancelReason: string | null; cancelledAt: string | null;
   extra: InvoiceExtra | null; shipTo: ShipTo | null;
   project: { id: string; title: string } | null; projectId: string | null; quotation: { id: string; number: string } | null; payments: Payment[];
   subtotal: number; discount: number; taxable: number; split: 'igst' | 'cgst_sgst'; cgst: number; sgst: number; igst: number; gst: number;
   total: number; paid: number; balance: number; status: InvoiceStatus; createdBy: Person;
+}
+
+/** A purchase receipt: the invoice layout without GST. */
+export interface PurchaseReceipt {
+  id: string; number: string; date: string; clientId: string | null; clientName: string; clientDetails: ClientDetails;
+  items: InvoiceItem[]; notes: string | null; extra: InvoiceExtra | null; shipTo: ShipTo | null; cancelled: boolean; total: number; createdBy: Person;
 }
 
 export interface Settings {
@@ -233,7 +241,9 @@ export function categoryOptions(cats: Lookups['categories']) {
 
 export const downloadCsv = (name: string, rows: (string | number)[][]) => {
   const cell = (v: string | number) => {
-    const s = String(v);
+    // Numbers are safe as they are. Only text can hide a spreadsheet formula, so negatives stay numbers.
+    if (typeof v === 'number') return String(v);
+    const s = v;
     return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? `"${(/^[=+\-@]/.test(s) ? `'${s}` : s).replace(/"/g, '""')}"` : s;
   };
   const blob = new Blob(['﻿' + rows.map((r) => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' });

@@ -20,6 +20,7 @@ import { JobsModule } from './jobs/jobs';
 import { ClientsModule } from './clients/clients';
 import { MediaModule } from './media/media';
 import { SeoModule } from './seo/seo';
+import { AnnouncementsModule } from './announcements/announcements';
 import { MessagesModule } from './messages/messages';
 import { QuotationsModule } from './quotations/quotations';
 import { AccountingModule } from './accounting/accounting';
@@ -66,6 +67,7 @@ class HealthController {
     ClientsModule,
     MediaModule,
     SeoModule,
+    AnnouncementsModule,
     MessagesModule,
     QuotationsModule,
     AccountingModule,

@@ -5,6 +5,7 @@ import type { Response } from 'express';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser, CurrentUser, RequireAny } from '../common/current-user';
+import { day } from '../accounting/shared';
 import { APP_TZ, localDateKey, parseLocalDate } from '../common/time';
 
 class MonthQuery {
@@ -34,9 +35,15 @@ export class MonthlyReportService {
   constructor(private prisma: PrismaService, private access: AccessService) {}
 
   async build(user: AuthUser, month = monthKey()) {
-    const from = parseLocalDate(`${month}-01`);
-    const to = parseLocalDate(`${nextMonth(month)}-01`);
-    if (from > new Date()) throw new BadRequestException('That month has not started yet');
+    const first = `${month}-01`;
+    if (parseLocalDate(first) > new Date()) throw new BadRequestException('That month has not started yet');
+    return { month, ...(await this.forRange(user, first, `${nextMonth(month)}-01`)) };
+  }
+
+  /** The same figures for any dates: from the first day up to, but not including, the day after the last. */
+  async forRange(user: AuthUser, firstDay: string, dayAfter: string) {
+    const from = parseLocalDate(firstDay);
+    const to = parseLocalDate(dayAfter);
     const inMonth = { gte: from, lt: to };
     const scope = this.access.scope(user, 'reports.view');
     const ids = await this.access.userIdsInScope(user, 'reports.view');
@@ -71,7 +78,7 @@ export class MonthlyReportService {
       this.prisma.followUp.groupBy({ by: ['ownerId'], where: { ownerId: { in: uids }, status: 'COMPLETED', completedAt: inMonth }, _count: true }),
       this.prisma.leadStatusHistory.groupBy({ by: ['actorId'], where: { actorId: { in: uids }, toStatus: 'CONVERTED', createdAt: inMonth }, _count: true }),
       this.prisma.clientWork.findMany({ where: { status: 'DONE', completedAt: inMonth }, select: { assignees: { select: { userId: true } } } }),
-      this.prisma.seoUpdate.groupBy({ by: ['authorId'], where: { authorId: { in: uids }, workDate: inMonth }, _count: true }),
+      this.prisma.seoUpdate.groupBy({ by: ['authorId'], where: { authorId: { in: uids }, workDate: { gte: day(firstDay), lt: day(dayAfter) } }, _count: true }),
       this.prisma.mediaItem.groupBy({ by: ['assigneeId'], where: { assigneeId: { in: uids }, status: 'DONE', scheduledAt: inMonth }, _count: true }),
     ]);
 
@@ -130,7 +137,7 @@ export class MonthlyReportService {
       people: rows.length,
     };
     const final = to <= new Date();
-    return { month, from, to, timezone: APP_TZ, scope, final, generatedAt: new Date(), summary, people: rows, teams, tasks };
+    return { from, to, timezone: APP_TZ, scope, final, generatedAt: new Date(), summary, people: rows, teams, tasks };
   }
 
   async csv(user: AuthUser, month?: string) {

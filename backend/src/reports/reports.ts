@@ -6,6 +6,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AccessService } from '../common/access.service';
 import { AuthUser, CurrentUser } from '../common/current-user';
 import { addDays, localDateKey, localDayRange, parseLocalDate, startOfLocalDay } from '../common/time';
+import { AccountingModule } from '../accounting/accounting';
+import { BusinessReportController, BusinessReportService } from './business';
 import { MonthlyReportController, MonthlyReportService } from './monthly';
 
 class ReportQuery {
@@ -253,5 +255,9 @@ export class ReportsController {
   @Get('employees') employees(@CurrentUser() u: AuthUser, @Query() q: ReportQuery) { return this.reports.employees(u, q); }
 }
 
-@Module({ providers: [ReportsService, MonthlyReportService], controllers: [MonthlyReportController, ReportsController] })
+@Module({
+  imports: [AccountingModule],
+  providers: [ReportsService, MonthlyReportService, BusinessReportService],
+  controllers: [MonthlyReportController, BusinessReportController, ReportsController],
+})
 export class ReportsModule {}

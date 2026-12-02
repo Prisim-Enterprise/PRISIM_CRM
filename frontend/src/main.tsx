@@ -28,12 +28,14 @@ import AccountingExpenses from './pages/accounting/Expenses';
 import AccountingApprovals from './pages/accounting/Approvals';
 import AccountingProjects, { ProjectPage as AccountingProject } from './pages/accounting/Projects';
 import AccountingInvoices, { InvoicePage as AccountingInvoice } from './pages/accounting/Invoices';
+import { ReceiptPage as AccountingReceipt } from './pages/accounting/Receipts';
 import AccountingCategories from './pages/accounting/Categories';
 import AccountingReports from './pages/accounting/Reports';
 import AccountingClientAnalysis, { ClientAnalysisDetailPage as AccountingClientAnalysisDetail } from './pages/accounting/ClientAnalysis';
 import AccountingSettings from './pages/accounting/Settings';
 import AccountingPayroll, { MyPayslip, MyPayslips, PayrollPayslipPage, PayrollRunPage, PayrollRunPayslipsPage } from './pages/accounting/Payroll';
 import Quotations, { QuotationEditor } from './pages/Quotations';
+import Announcements from './pages/Announcements';
 import Profile from './pages/Profile';
 import AdminUsers from './pages/admin/Users';
 import AdminRoles from './pages/admin/Roles';
@@ -85,6 +87,8 @@ function App() {
         <Route path="accounting/projects/:id" element={<AccountingProject />} />
         <Route path="accounting/invoices" element={<AccountingInvoices />} />
         <Route path="accounting/invoices/:id" element={<AccountingInvoice />} />
+        <Route path="accounting/purchase-receipts" element={<Navigate to="/accounting/invoices?tab=receipts" replace />} />
+        <Route path="accounting/purchase-receipts/:id" element={<AccountingReceipt />} />
         <Route path="accounting/categories" element={<AccountingCategories />} />
         <Route path="accounting/reports" element={<AccountingReports />} />
         <Route path="accounting/client-analysis" element={<AccountingClientAnalysis />} />
@@ -101,6 +105,7 @@ function App() {
         <Route path="mic" element={<Navigate to="/chat" replace />} />
         <Route path="feedback" element={<Feedback />} />
         <Route path="feedback/:id" element={<FeedbackDetail />} />
+        <Route path="announcements" element={<Announcements />} />
         <Route path="profile" element={<Profile />} />
         <Route path="payslips" element={<MyPayslips />} />
         <Route path="payslips/:id" element={<MyPayslip />} />

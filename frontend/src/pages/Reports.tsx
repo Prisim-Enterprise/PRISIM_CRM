@@ -9,6 +9,7 @@ import { api, errMsg } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Badge, Button, Card, Empty, ErrorBox, Input, PageHeader, Spinner, StatCard, Table, Tabs, Td, Th } from '../components/ui';
 import { PRIORITY } from '../lib/format';
+import { BusinessReport } from './BusinessReport';
 
 interface Counts {
   tasksAssigned: number; tasksCompleted: number; onTime: number; late: number; overdueOpen: number;
@@ -46,7 +47,19 @@ export default function Reports() {
   const { can } = useAuth();
   // Organisation-wide figures: Super Admin and Admin only.
   if (!can('reports.view.all')) return <Navigate to="/" replace />;
-  return <MonthlyReports />;
+  return <ReportTabs />;
+}
+
+function ReportTabs() {
+  const [tab, setTab] = useState<'business' | 'team'>('business');
+  return (
+    <div className="space-y-5">
+      <div className="print:hidden">
+        <Tabs value={tab} onChange={setTab} tabs={[{ value: 'business', label: 'Business report' }, { value: 'team', label: 'Team report' }]} />
+      </div>
+      {tab === 'business' ? <BusinessReport /> : <MonthlyReports />}
+    </div>
+  );
 }
 
 function MonthlyReports() {
@@ -66,7 +79,7 @@ function MonthlyReports() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Reports"
+        title="Team report"
         subtitle={r ? (r.scope === 'all' ? 'Monthly report for the whole company' : r.scope === 'team' ? 'Monthly report for your team' : 'Your monthly report') : 'Monthly report'}
         actions={<>
           <Input type="month" value={month} max={thisMonth()} onChange={(e) => e.target.value && setMonth(e.target.value)} className="w-44" aria-label="Month" />

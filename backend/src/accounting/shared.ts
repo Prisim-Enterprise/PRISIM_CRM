@@ -102,6 +102,18 @@ export function invoiceStatus(cancelled: boolean, total: number, paid: number, d
   return paid > 0 ? 'partial' : 'unpaid';
 }
 
+/**
+ * What to save when an invoice is cancelled or restored. Cancelling needs a reason; restoring clears it.
+ * Cancelling one that is already cancelled only corrects the reason and keeps the original date.
+ */
+export function cancelFields(before: { cancelled: boolean; cancelledAt: Date | null }, dto: { cancelled?: boolean; cancelReason?: string }, now = new Date()) {
+  if (dto.cancelled === undefined) return {};
+  if (!dto.cancelled) return { cancelled: false, cancelReason: null, cancelledAt: null };
+  const cancelReason = dto.cancelReason?.trim();
+  if (!cancelReason) throw new BadRequestException('Give the reason for cancelling this invoice');
+  return { cancelled: true, cancelReason, cancelledAt: before.cancelled ? before.cancelledAt : now };
+}
+
 /** Financial year label: Nov 2026 → "2026-27", Feb 2027 → "2026-27". */
 export const fyLabel = (isoDate: string, fyStart: number) => {
   const [y, m] = isoDate.split('-').map(Number);
@@ -118,6 +130,9 @@ export function nextInvoiceSequence(prefix: string, existing: string[]) {
   const max = Math.max(0, ...existing.filter((n) => n.startsWith(prefix)).map((n) => n.slice(prefix.length)).filter((n) => /^\d+$/.test(n)).map(Number));
   return `${prefix}${max + 1}`;
 }
+
+/** Purchase receipts have their own N series: "2026-27/N1", "2026-27/N2"… */
+export const receiptPrefix = (s: Pick<AcctSettingsData, 'invoicePrefix' | 'fyStartMonth'>, date: string) => `${invoicePrefix(s, date)}N`;
 
 export const person = { select: { id: true, fullName: true } } as const;
 
@@ -137,7 +152,18 @@ export function shapeInvoice(i: InvoiceRow, s: Pick<AcctSettingsData, 'stateCode
   const t = invoiceTotals({ items, discount: num(i.discount), gstRate: num(i.gstRate), clientDetails }, s.stateCode, payments.reduce((a, p) => a + p.amount, 0));
   const due = iso(i.dueDate);
   const status = invoiceStatus(i.cancelled, t.total, t.paid, due, todayKey);
-  return { ...i, date: iso(i.date)!, dueDate: due, items, clientDetails, gstRate: num(i.gstRate), payments, ...t, status };
+  // Nothing is due on a cancelled invoice.
+  return { ...i, date: iso(i.date)!, dueDate: due, items, clientDetails, gstRate: num(i.gstRate), payments, ...t, balance: i.cancelled ? 0 : t.balance, status };
+}
+
+export const receiptInclude = { client: { select: { id: true, name: true } }, createdBy: person } satisfies Prisma.AcctPurchaseReceiptInclude;
+export type ReceiptRow = Prisma.AcctPurchaseReceiptGetPayload<{ include: typeof receiptInclude }>;
+
+/** A receipt with its total: no GST and no discount. */
+export function shapeReceipt(r: ReceiptRow) {
+  const items = r.items as InvoiceItem[];
+  const { total } = invoiceTotals({ items, discount: 0, gstRate: 0, clientDetails: {} }, '', 0);
+  return { ...r, date: iso(r.date)!, items, clientDetails: r.clientDetails as ClientDetails, total };
 }
 
 // ───────────────────────── Expenses ─────────────────────────

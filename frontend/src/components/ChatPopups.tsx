@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Megaphone, Mic, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { notifyDesktop } from '../lib/desktopNotify';
+import { type Announcement, PENDING_KEY } from './AnnouncementGate';
 import { Avatar } from './ui';
 
 interface Incoming {
@@ -32,8 +33,10 @@ export function ChatPopups() {
     let timer: number | undefined;
     const tick = async () => {
       try {
-        const r = await api.get<{ now: string; items: Incoming[] }>('/messages/incoming', { after: cursor ?? undefined });
+        const r = await api.get<{ now: string; items: Incoming[]; announcements: Announcement[] }>('/messages/incoming', { after: cursor ?? undefined });
         cursor = r.now;
+        // Announcements arrive with this check, and withdrawn ones disappear.
+        qc.setQueryData(PENDING_KEY, r.announcements);
         if (r.items.length) {
           qc.invalidateQueries({ queryKey: ['mic-unread'] });
           qc.invalidateQueries({ queryKey: ['mic-threads'] });

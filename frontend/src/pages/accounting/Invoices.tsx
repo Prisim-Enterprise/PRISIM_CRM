@@ -4,7 +4,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { format } from 'date-fns';
-import { ArrowLeft, Ban, Download, FileText, Pencil, Plus, Printer, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
+import { ArrowLeft, Ban, ChevronLeft, ChevronRight, Download, FileText, Pencil, Plus, Printer, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api, errMsg } from '../../lib/api';
 import { compressInvoiceUpload } from '../../lib/compressUpload';
@@ -13,10 +13,12 @@ import { pdfText } from '../../lib/readInvoice';
 import { useAuth } from '../../lib/auth';
 import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, StatCard, Table, Tabs, Td, Textarea, Th } from '../../components/ui';
 import {
-  AccountingGate, ClientDetails, dayLabel, GST_STATES, Invoice, InvoiceExtra, INVOICE_STATUS, InvoiceItem, InvoiceStatus, METHODS, PaymentMethod, rupees, Settings, ShipTo,
+  AccountingGate, ClientDetails, dayLabel, GST_STATES, Invoice, InvoiceExtra, INVOICE_STATUS, InvoiceItem, InvoiceStatus, METHODS, monthKey, monthLabel, PaymentMethod, rupees, Settings, ShipTo,
   stateOf, todayIso, useLookups, useSettings,
 } from './shared';
+import { CancelInvoiceModal, CancelledInvoices } from './CancelledInvoices';
 import { PaymentModal } from './Projects';
+import { ReceiptsList } from './ReceiptsList';
 
 const GST_RATES = [0, 5, 12, 18, 28];
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -152,7 +154,7 @@ const storedSize = (f: Pick<InvoiceFile, 'sizeBytes' | 'originalBytes'>) =>
   f.originalBytes > f.sizeBytes ? `${fileSize(f.sizeBytes)} (was ${fileSize(f.originalBytes)})` : fileSize(f.sizeBytes);
 
 /** Same maths as the server: CGST + SGST inside the company's state, IGST for a buyer in another state. */
-function totals(items: InvoiceItem[], discount: number, gstRate: number, buyerState: string, stateCode: string, paid: number) {
+export function totals(items: InvoiceItem[], discount: number, gstRate: number, buyerState: string, stateCode: string, paid: number) {
   const subtotal = r2(items.reduce((s, i) => s + (Number(i.qty) || 0) * (Number(i.rate) || 0), 0));
   const disc = Math.min(subtotal, Math.max(0, r2(discount || 0)));
   const taxable = r2(subtotal - disc);
@@ -183,13 +185,19 @@ export default function Invoices() {
   return <AccountingGate><InvoicesPage /></AccountingGate>;
 }
 
-type PageTab = 'invoices' | 'uploaded';
+type PageTab = 'invoices' | 'cancelled' | 'receipts' | 'uploaded';
 
 function InvoicesPage() {
   const settings = useSettings();
   const [params, setParams] = useSearchParams();
-  const tab: PageTab = params.get('tab') === 'uploaded' ? 'uploaded' : 'invoices';
-  const setTab = (t: PageTab) => setParams(t === 'invoices' ? {} : { tab: t }, { replace: true });
+  const tabParam = params.get('tab');
+  const tab: PageTab = tabParam === 'uploaded' || tabParam === 'receipts' || tabParam === 'cancelled' ? tabParam : 'invoices';
+  /** "2026-11", or '' for every month. Kept in the address, so going into an invoice and back keeps the month. */
+  const monthParam = params.get('month') ?? '';
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam) ? monthParam : '';
+  const show = (t: PageTab, m: string) => setParams({ ...(t === 'invoices' ? {} : { tab: t }), ...(m ? { month: m } : {}) }, { replace: true });
+  const setTab = (t: PageTab) => show(t, month);
+  const setMonth = (m: string) => show(tab, m);
   /** Client shown in the Uploaded invoices tab; '' is every client. */
   const [fileClient, setFileClient] = useState('');
   const [search, setSearch] = useState('');
@@ -210,19 +218,41 @@ function InvoicesPage() {
   const files = useQuery({ queryKey: ['acct-invoice-files'], queryFn: () => api.get<ListedInvoiceFile[]>('/accounting/invoice-files') });
   const q = useQuery({ queryKey: ['acct-invoices', search, status], queryFn: () => api.get<Invoice[]>('/accounting/invoices', { search, status }) });
   const all = useQuery({ queryKey: ['acct-invoices', '', ''], queryFn: () => api.get<Invoice[]>('/accounting/invoices'), enabled: !!(search || status) });
-  const base = (search || status ? all.data : q.data) ?? [];
+  const everything = search || status ? all : q;
+  const base = everything.data ?? [];
+  const inMonth = (date: string) => !month || monthKey(date) === month;
+  const fileDate = (f: ListedInvoiceFile) => f.invoiceDate ?? f.createdAt.slice(0, 10);
+  const cancelled = base.filter((i) => i.cancelled && inMonth(i.date));
+  // Months that have invoices, newest first, with how many. The chosen month stays listed even when it has none.
+  const monthCounts = new Map<string, number>(month ? [[month, 0]] : []);
+  for (const date of [...base.filter((i) => i.cancelled === (tab === 'cancelled')).map((i) => i.date), ...(tab === 'cancelled' ? [] : (files.data ?? []).map(fileDate))]) {
+    monthCounts.set(monthKey(date), (monthCounts.get(monthKey(date)) ?? 0) + 1);
+  }
+  const months = [...monthCounts.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  const monthAt = months.findIndex(([m]) => m === month);
+  const period = month ? ` in ${monthLabel(month, true)}` : '';
   // Uploaded invoices with their details count in the totals like the CRM's own.
-  const uploaded = (files.data ?? []).filter((f) => f.amount != null);
+  const uploaded = (files.data ?? []).filter((f) => f.amount != null && inMonth(fileDate(f)));
   const live = [
-    ...base.filter((i) => !i.cancelled).map((i) => ({ total: i.total, paid: i.paid, balance: i.balance, status: i.status as string })),
+    ...base.filter((i) => !i.cancelled && inMonth(i.date)).map((i) => ({ total: i.total, paid: i.paid, balance: i.balance, status: i.status as string })),
     ...uploaded.map((f) => ({ total: f.amount!, paid: f.amountReceived, balance: f.balance!, status: f.status as string })),
   ];
   const term = search.trim().toLowerCase();
   const fileRows: Row[] = (files.data ?? [])
     .filter((f) => (!status || f.status === status) && (!term || [f.invoiceNumber, f.client.name, f.fileName].some((x) => x?.toLowerCase().includes(term))))
-    .map((f) => ({ kind: 'file', date: f.invoiceDate ?? f.createdAt.slice(0, 10), f }));
-  // Newest first, the CRM's and uploaded invoices together.
-  const list: Row[] = [...(q.data ?? []).map((inv): Row => ({ kind: 'crm', date: inv.date, inv })), ...fileRows].sort((a, b) => b.date.localeCompare(a.date));
+    .map((f) => ({ kind: 'file', date: fileDate(f), f }));
+  // Newest first, the CRM's and uploaded invoices together. Cancelled ones have their own tab, so this list always matches the totals.
+  const list: Row[] = [...(q.data ?? []).filter((i) => !i.cancelled).map((inv): Row => ({ kind: 'crm', date: inv.date, inv })), ...fileRows]
+    .filter((row) => inMonth(row.date)).sort((a, b) => b.date.localeCompare(a.date));
+  /** The list under month headings. */
+  const groups: { month: string; rows: Row[]; total: number }[] = [];
+  for (const row of list) {
+    const m = monthKey(row.date);
+    if (groups.at(-1)?.month !== m) groups.push({ month: m, rows: [], total: 0 });
+    const g = groups.at(-1)!;
+    g.rows.push(row);
+    g.total = r2(g.total + (row.kind === 'crm' ? row.inv.total : row.f.amount ?? 0));
+  }
   const resetUpload = () => { setUploadOpen(false); setClientId(''); setFile(null); setPrepNote(''); setReadNote(''); setDetails(blankDetails()); };
   const closeUpload = () => { if (!uploading) resetUpload(); };
   const openUpload = (forClient = '') => { setClientId(forClient); setFile(null); setPrepNote(''); setReadNote(''); setDetails(blankDetails()); setUploadOpen(true); };
@@ -275,7 +305,7 @@ function InvoicesPage() {
       await qc.invalidateQueries({ queryKey: ['acct-invoice-files'] });
       toast.success(`Invoice ${body.invoiceNumber} uploaded${saved.originalBytes > saved.sizeBytes ? ` · stored as ${storedSize(saved)}` : ''}`);
       // Close the window and show it in the Invoices list.
-      resetUpload(); setSearch(''); setStatus(''); setTab('invoices');
+      resetUpload(); setSearch(''); setStatus(''); show('invoices', '');
     } catch (e) {
       toast.error(errMsg(e));
       if (saved) {
@@ -290,15 +320,29 @@ function InvoicesPage() {
   return (
     <div className="space-y-4">
       <PageHeader title="Invoices" subtitle="Tax invoices with GST, and the payments received. Make one from a quotation with “Create invoice” on the quotation."
-        actions={<><Button variant="secondary" onClick={() => openUpload(tab === 'uploaded' ? fileClient : '')}><Upload className="h-4 w-4" />Upload invoice</Button><Link to="/accounting/invoices/new"><Button><Plus className="h-4 w-4" />New invoice</Button></Link></>} />
+        actions={<><Button variant="secondary" onClick={() => openUpload(tab === 'uploaded' ? fileClient : '')}><Upload className="h-4 w-4" />Upload invoice</Button><Link to="/accounting/purchase-receipts/new"><Button variant="secondary"><Plus className="h-4 w-4" />New Purchase Receipt</Button></Link><Link to="/accounting/invoices/new"><Button><Plus className="h-4 w-4" />New invoice</Button></Link></>} />
       <Tabs value={tab} onChange={setTab} tabs={[
         { value: 'invoices', label: 'Invoices' },
+        { value: 'cancelled', label: 'Cancelled invoices', count: everything.data ? cancelled.length : undefined },
+        { value: 'receipts', label: 'Purchase receipts' },
         { value: 'uploaded', label: 'Uploaded invoices', count: files.data?.length },
       ]} />
-      {tab === 'uploaded' ? <UploadedInvoices files={files} client={fileClient} onClient={setFileClient} onUpload={openUpload} onEdit={setEditingFile} /> : <>
+      {(tab === 'invoices' || tab === 'cancelled') && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" aria-label="Earlier month" title="Earlier month" disabled={month ? monthAt >= months.length - 1 : !months.length} onClick={() => setMonth(months[month ? monthAt + 1 : 0][0])}><ChevronLeft className="h-4 w-4" /></Button>
+          <Select value={month} onChange={(e) => setMonth(e.target.value)} className="w-56" aria-label="Month">
+            <option value="">All months</option>
+            {months.map(([m, n]) => <option key={m} value={m}>{monthLabel(m, true)} ({n})</option>)}
+          </Select>
+          <Button variant="secondary" aria-label="Later month" title="Later month" disabled={monthAt <= 0} onClick={() => setMonth(months[monthAt - 1][0])}><ChevronRight className="h-4 w-4" /></Button>
+          {month && <Button variant="ghost" onClick={() => setMonth('')}>Show all months</Button>}
+          <span className="text-xs text-slate-500">By invoice date</span>
+        </div>
+      )}
+      {tab === 'cancelled' ? <CancelledInvoices period={period} invoices={cancelled} loading={everything.isLoading} error={everything.error} /> : tab === 'receipts' ? <ReceiptsList /> : tab === 'uploaded' ? <UploadedInvoices files={files} client={fileClient} onClient={setFileClient} onUpload={openUpload} onEdit={setEditingFile} /> : <>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Invoiced" value={rupees(live.reduce((a, i) => a + i.total, 0))} sub={`${live.length} invoice${live.length === 1 ? '' : 's'}`} />
-        <StatCard label="Received" value={rupees(live.reduce((a, i) => a + i.paid, 0))} tone="good" />
+        <StatCard label="Received" value={rupees(live.reduce((a, i) => a + i.paid, 0))} tone="good" sub={month ? "On this month's invoices, whenever it was paid" : undefined} />
         <StatCard label="Outstanding" value={rupees(live.reduce((a, i) => a + i.balance, 0))} tone="warn" onClick={() => setStatus('unpaid')} />
         <StatCard label="Overdue" value={rupees(live.filter((i) => i.status === 'overdue').reduce((a, i) => a + i.balance, 0))} tone="bad" sub={`${live.filter((i) => i.status === 'overdue').length} past the due date`} onClick={() => setStatus('overdue')} />
       </div>
@@ -306,20 +350,25 @@ function InvoicesPage() {
         <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search number or client…" className="w-64" aria-label="Search" />
         <Select value={status} onChange={(e) => setStatus(e.target.value as InvoiceStatus | '')} className="w-40" aria-label="Status">
           <option value="">All invoices</option>
-          {(Object.keys(INVOICE_STATUS) as InvoiceStatus[]).map((s) => <option key={s} value={s}>{INVOICE_STATUS[s].label}</option>)}
+          {(Object.keys(INVOICE_STATUS) as InvoiceStatus[]).filter((s) => s !== 'cancelled').map((s) => <option key={s} value={s}>{INVOICE_STATUS[s].label}</option>)}
         </Select>
       </div>
       <Card>
         {q.isLoading || files.isLoading ? <Spinner /> : q.error ? <div className="p-4"><ErrorBox error={q.error} /></div> : !list.length ? (
-          <Empty title={search || status ? 'No invoices match' : 'No invoices yet'} icon={<FileText className="h-9 w-9" />}>
+          <Empty title={search || status ? `No invoices match${period}` : month ? `No invoices${period}` : 'No invoices yet'} icon={<FileText className="h-9 w-9" />}>
             <Link to="/accounting/invoices/new"><Button className="mt-3"><Plus className="h-4 w-4" />New invoice</Button></Link>
           </Empty>
         ) : (
           <Table>
             <thead><tr><Th>Number</Th><Th>Client</Th><Th>Date</Th><Th>Due</Th><Th className="text-right">Total</Th><Th className="text-right">Received</Th><Th className="text-right">Balance</Th><Th>Status</Th></tr></thead>
             <tbody>
-              {list.map((row) => row.kind === 'crm' ? (() => { const i = row.inv; return (
-                <tr key={i.id} className={clsx('hover:bg-slate-50', i.cancelled && 'opacity-60')}>
+              {groups.map((g) => <Fragment key={g.month}>
+              <tr className="bg-slate-50"><td colSpan={8} className="border-b border-slate-100 px-4 py-2 text-sm">
+                <span className="font-semibold text-slate-900">{monthLabel(g.month, true)}</span>
+                <span className="text-slate-500"> · {g.rows.length} invoice{g.rows.length === 1 ? '' : 's'} · {rupees(g.total)}</span>
+              </td></tr>
+              {g.rows.map((row) => row.kind === 'crm' ? (() => { const i = row.inv; return (
+                <tr key={i.id} className="hover:bg-slate-50">
                   <Td><Link to={`/accounting/invoices/${i.id}`} className="font-mono font-medium text-indigo-700 hover:underline">{i.number}</Link></Td>
                   <Td><Link to={`/accounting/invoices/${i.id}`} className="font-medium text-slate-900 hover:underline">{i.clientName}</Link>{i.project && <p className="text-xs text-slate-500">{i.project.title}</p>}</Td>
                   <Td className="whitespace-nowrap">{dayLabel(i.date)}</Td>
@@ -349,6 +398,7 @@ function InvoicesPage() {
                   <Td>{f.status ? <Badge className={INVOICE_STATUS[f.status].color}>{INVOICE_STATUS[f.status].label}</Badge> : <Badge className="bg-amber-50 text-amber-700">Details missing</Badge>}</Td>
                 </tr>
               ); })())}
+              </Fragment>)}
             </tbody>
           </Table>
         )}
@@ -479,14 +529,14 @@ function UploadedInvoices({ files, client, onClient, onUpload, onEdit }: {
 
 // ───────────────────────── Editor ─────────────────────────
 
-type ItemForm = { description: string; hsn: string; qty: string; unit: string; rate: string };
-interface Form {
+export type ItemForm = { description: string; hsn: string; qty: string; unit: string; rate: string };
+export interface Form {
   number: string; date: string; dueDate: string; clientId: string; clientName: string; details: ClientDetails & { stateCode: string };
   sameShip: boolean; ship: ShipTo; extra: InvoiceExtra;
   items: ItemForm[]; discount: string; gstRate: number; notes: string; terms: string; preparedBy: string; projectId: string;
 }
-const NO_DETAILS = { contactPerson: '', phone: '', email: '', gstin: '', address: '', stateCode: '' };
-const NO_SHIP: ShipTo = { name: '', address: '', gstin: '', stateCode: '' };
+export const NO_DETAILS = { contactPerson: '', phone: '', email: '', gstin: '', address: '', stateCode: '' };
+export const NO_SHIP: ShipTo = { name: '', address: '', gstin: '', stateCode: '' };
 const EXTRA_FIELDS: [keyof InvoiceExtra, string][] = [
   ['deliveryNote', 'Delivery Note'], ['referenceNo', 'Reference No. & Date'], ['otherReferences', 'Other References'],
   ['buyerOrderNo', "Buyer's Order No."], ['buyerOrderDate', "Buyer's order dated"], ['dispatchDocNo', 'Dispatch Doc No.'],
@@ -499,7 +549,7 @@ const toForm = (i: Invoice): Form => ({
   items: i.items.map((x) => ({ description: x.description, hsn: x.hsn ?? '', qty: String(x.qty), unit: x.unit ?? '', rate: String(x.rate) })),
   discount: i.discount ? String(i.discount) : '', gstRate: i.gstRate, notes: i.notes ?? '', terms: i.terms.join('\n'), preparedBy: i.preparedBy ?? '', projectId: i.projectId ?? '',
 });
-const toBody = (f: Form) => ({
+export const toBody = (f: Form) => ({
   number: f.number.trim() || undefined, date: f.date, dueDate: f.dueDate || null, clientId: f.clientId || null, clientName: f.clientName.trim(),
   clientDetails: { ...f.details, gstin: f.details.gstin.trim().toUpperCase(), stateCode: stateOf(f.details.gstin, f.details.stateCode) },
   shipTo: f.sameShip || !f.ship.name.trim() ? null : { ...f.ship, name: f.ship.name.trim(), gstin: f.ship.gstin.trim().toUpperCase(), stateCode: stateOf(f.ship.gstin, f.ship.stateCode) },
@@ -512,7 +562,7 @@ const toBody = (f: Form) => ({
 });
 const addDays = (iso: string, n: number) => { const d = new Date(`${iso}T12:00:00`); d.setDate(d.getDate() + n); return format(d, 'yyyy-MM-dd'); };
 
-function StateSelect({ gstin, value, onChange, label }: { gstin: string; value: string; onChange: (v: string) => void; label: string }) {
+export function StateSelect({ gstin, value, onChange, label }: { gstin: string; value: string; onChange: (v: string) => void; label: string }) {
   const fromGstin = stateOf(gstin);
   return (
     <Field label={label} hint={fromGstin ? 'Taken from the GSTIN.' : undefined}>
@@ -521,6 +571,83 @@ function StateSelect({ gstin, value, onChange, label }: { gstin: string; value: 
         {Object.entries(GST_STATES).map(([c, n]) => <option key={c} value={c}>{n} ({c})</option>)}
       </Select>
     </Field>
+  );
+}
+
+/** The lines of an invoice or receipt. */
+export function ItemsEditor({ items, onChange, defaultHsn }: { items: ItemForm[]; onChange: (items: ItemForm[]) => void; defaultHsn: string }) {
+  const setItem = (i: number, c: Partial<ItemForm>) => onChange(items.map((it, j) => (j === i ? { ...it, ...c } : it)));
+  return (
+    <div>
+      <p className="mb-1 pt-1 text-sm font-semibold text-slate-800">Particulars</p>
+      <div className="space-y-2">
+        {items.map((it, i) => (
+          <div key={i} className="space-y-2 rounded-xl border border-slate-200 p-2.5">
+            <div className="flex items-start gap-2">
+              <span className="pt-2 text-xs font-semibold text-slate-400">{i + 1}</span>
+              <Textarea rows={2} value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} placeholder="e.g. Digital Marketing Handling" aria-label={`Item ${i + 1} description`} />
+              {items.length > 1 && <button onClick={() => onChange(items.filter((_, j) => j !== i))} className="mt-1.5 rounded p-1 text-slate-400 hover:text-rose-600" aria-label={`Remove item ${i + 1}`}><X className="h-4 w-4" /></button>}
+            </div>
+            <div className="grid grid-cols-4 gap-2 pl-4">
+              <Input value={it.hsn} onChange={(e) => setItem(i, { hsn: e.target.value })} placeholder="HSN/SAC" aria-label={`Item ${i + 1} HSN/SAC`} title="HSN/SAC" />
+              <Input type="number" min={0} step="1" value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} placeholder="Qty" aria-label={`Item ${i + 1} quantity`} title="Quantity" />
+              <Input value={it.unit} onChange={(e) => setItem(i, { unit: e.target.value })} placeholder="per (Nos)" aria-label={`Item ${i + 1} unit`} title="Unit (per)" />
+              <Input type="number" min={0} step="0.01" value={it.rate} onChange={(e) => setItem(i, { rate: e.target.value })} placeholder="Rate ₹" aria-label={`Item ${i + 1} rate`} title="Rate" />
+            </div>
+            <p className="pl-4 text-right text-xs tabular-nums text-slate-500">Amount ₹{amt((Number(it.qty) || 0) * (Number(it.rate) || 0))}</p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-1 text-xs text-slate-500">Quantity and rate print only when there's a unit or a quantity other than 1.</p>
+      <Button size="sm" variant="secondary" className="mt-2" onClick={() => onChange([...items, { description: '', hsn: defaultHsn, qty: '1', unit: '', rate: '' }])}><Plus className="h-3.5 w-3.5" />Add item</Button>
+    </div>
+  );
+}
+
+/** The optional header boxes: delivery note, order number, dispatch and so on. */
+export function ExtraFields({ extra, onChange }: { extra: InvoiceExtra; onChange: (extra: InvoiceExtra) => void }) {
+  return (
+    <details className="rounded-xl border border-slate-200 px-3 py-2">
+      <summary className="cursor-pointer text-sm font-semibold text-slate-800">Other details (delivery note, order no., dispatch…)</summary>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        {EXTRA_FIELDS.map(([k, label]) => (
+          <Field key={k} label={label} className={k === 'termsOfDelivery' ? 'col-span-2' : undefined}>
+            <Input value={extra[k] ?? ''} onChange={(e) => onChange({ ...extra, [k]: e.target.value })} />
+          </Field>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+/** Paper size, and printing one copy or both. Shared by invoices and receipts. */
+export function usePrinting() {
+  /** Which copies the next print includes: both, or just one so it can be saved as its own PDF. */
+  const [printing, setPrinting] = useState<readonly Copy[]>(COPIES);
+  const [paper, setPaperState] = useState<Paper>(savedPaper);
+  const setPaper = (p: Paper) => { setPaperState(p); try { localStorage.setItem(PAPER_KEY, p); } catch { /* private mode: kept for this visit */ } };
+  const printCopies = (name: string, copies: readonly Copy[]) => {
+    setPrinting(copies);
+    // The browser names the saved PDF after the page title, so each copy gets its own file name.
+    const title = document.title;
+    document.title = copies.length === 1 ? `${name} - ${COPY_NAMES[copies[0]]}` : name;
+    const restore = () => { document.title = title; setPrinting(COPIES); window.removeEventListener('afterprint', restore); };
+    window.addEventListener('afterprint', restore);
+    setTimeout(() => window.print(), 150);
+  };
+  return { printing, paper, setPaper, printCopies };
+}
+
+export function PrintButtons({ paper, setPaper, print }: { paper: Paper; setPaper: (p: Paper) => void; print: (copies: readonly Copy[]) => void }) {
+  return (
+    <>
+      <Select value={paper} onChange={(e) => setPaper(e.target.value as Paper)} className="w-36" aria-label="Paper size for printing" title="Paper size for printing">
+        {(Object.keys(PAPERS) as Paper[]).map((p) => <option key={p} value={p}>{PAPERS[p].label}</option>)}
+      </Select>
+      <Button variant="secondary" onClick={() => print(['ORIGINAL FOR RECIPIENT'])} title="Print or save only the original copy, for the client"><Printer className="h-4 w-4" />Original</Button>
+      <Button variant="secondary" onClick={() => print(['DUPLICATE FOR SUPPLIER'])} title="Print or save only the duplicate copy, for Prisim's records"><Printer className="h-4 w-4" />Duplicate</Button>
+      <Button variant="secondary" onClick={() => print(COPIES)} title="Both copies, one per page"><Printer className="h-4 w-4" />Both copies</Button>
+    </>
   );
 }
 
@@ -537,16 +664,14 @@ function InvoiceEditor() {
   const { me } = useAuth();
   const settings = useSettings();
   const lookups = useLookups();
-  /** Which copies the next print includes: both, or just one so it can be saved as its own PDF. */
-  const [printing, setPrinting] = useState<readonly Copy[]>(COPIES);
-  const [paper, setPaperState] = useState<Paper>(savedPaper);
-  const setPaper = (p: Paper) => { setPaperState(p); try { localStorage.setItem(PAPER_KEY, p); } catch { /* private mode: kept for this visit */ } };
+  const { printing, paper, setPaper, printCopies } = usePrinting();
   const existing = useQuery({ queryKey: ['acct-invoice', id], queryFn: () => api.get<Invoice>(`/accounting/invoices/${id}`), enabled: !isNew });
   const next = useQuery({ queryKey: ['acct-invoice-next'], queryFn: () => api.get<{ number: string }>('/accounting/invoices/next-number'), enabled: isNew });
   const clients = useQuery({ queryKey: ['client-directory'], queryFn: () => api.get<{ id: string; name: string }[]>('/clients/directory'), staleTime: 60_000 });
   const [f, setF] = useState<Form | null>(null);
   const [saving, setSaving] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   const fillClient = async (clientId: string, base: Form): Promise<Form> => {
     const name = clients.data?.find((c) => c.id === clientId)?.name ?? base.clientName;
@@ -576,10 +701,9 @@ function InvoiceEditor() {
   const inv = existing.data;
   const t = totals(body.items, body.discount, body.gstRate, body.clientDetails.stateCode, settings.data.stateCode, inv?.paid ?? 0);
   const set = (c: Partial<Form>) => setF({ ...f, ...c });
-  const setItem = (i: number, c: Partial<ItemForm>) => set({ items: f.items.map((it, j) => (j === i ? { ...it, ...c } : it)) });
   const projects = (lookups.data?.projects ?? []).filter((p) => !f.clientId || p.clientName === f.clientName || p.id === f.projectId);
   const dirty = !inv || JSON.stringify(toBody(toForm(inv))) !== JSON.stringify(body);
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['acct-invoices'] }); qc.invalidateQueries({ queryKey: ['acct-ledger'] }); qc.invalidateQueries({ queryKey: ['acct-projects'] }); qc.invalidateQueries({ queryKey: ['acct-project'] }); };
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['acct-analysis'] }); qc.invalidateQueries({ queryKey: ['acct-invoices'] }); qc.invalidateQueries({ queryKey: ['acct-ledger'] }); qc.invalidateQueries({ queryKey: ['acct-projects'] }); qc.invalidateQueries({ queryKey: ['acct-project'] }); };
 
   const save = async (): Promise<Invoice | null> => {
     if (body.clientName.length < 2) { toast.error('Add the buyer name'); return null; }
@@ -601,18 +725,17 @@ function InvoiceEditor() {
   const print = async (copies: readonly Copy[]) => {
     let number = f.number;
     if (dirty) { const saved = await save(); if (!saved) return; number = saved.number; }
-    setPrinting(copies);
-    // The browser names the saved PDF after the page title, so each copy gets its own file name.
-    const title = document.title;
-    const name = number || 'Invoice';
-    document.title = copies.length === 1 ? `${name} - ${COPY_NAMES[copies[0]]}` : name;
-    const restore = () => { document.title = title; setPrinting(COPIES); window.removeEventListener('afterprint', restore); };
-    window.addEventListener('afterprint', restore);
-    setTimeout(() => window.print(), 150);
+    printCopies(number || 'Invoice', copies);
   };
-  const setCancelled = async (cancelled: boolean) => {
-    if (cancelled && !confirm(`Cancel invoice ${f.number}? It stays on record but no longer counts as due.`)) return;
-    try { const s = await api.patch<Invoice>(`/accounting/invoices/${id}`, { cancelled }); qc.setQueryData(['acct-invoice', id], s); refresh(); toast.success(cancelled ? 'Invoice cancelled' : 'Invoice restored'); }
+  /** Also corrects the reason on one that is already cancelled. Errors are shown by the window that asked for the reason. */
+  const cancelInvoice = async (cancelReason: string) => {
+    const s = await api.patch<Invoice>(`/accounting/invoices/${id}`, { cancelled: true, cancelReason });
+    qc.setQueryData(['acct-invoice', id], s); refresh();
+    toast.success(inv?.cancelled ? 'Reason saved' : 'Invoice cancelled');
+  };
+  const restore = async () => {
+    if (!confirm(`Restore invoice ${f.number}? It counts in the totals again, and its cancellation reason is cleared.`)) return;
+    try { const s = await api.patch<Invoice>(`/accounting/invoices/${id}`, { cancelled: false }); qc.setQueryData(['acct-invoice', id], s); refresh(); toast.success('Invoice restored'); }
     catch (e) { toast.error(errMsg(e)); }
   };
   const remove = async () => {
@@ -637,17 +760,22 @@ function InvoiceEditor() {
         <div className="ml-auto flex flex-wrap gap-2">
           {inv && !inv.payments.length && <Button variant="ghost" className="text-rose-600 hover:bg-rose-50" onClick={remove}><Trash2 className="h-4 w-4" />Delete</Button>}
           {inv && (inv.cancelled
-            ? <Button variant="secondary" onClick={() => setCancelled(false)}><RotateCcw className="h-4 w-4" />Restore</Button>
-            : <Button variant="secondary" onClick={() => setCancelled(true)}><Ban className="h-4 w-4" />Cancel invoice</Button>)}
-          <Select value={paper} onChange={(e) => setPaper(e.target.value as Paper)} className="w-36" aria-label="Paper size for printing" title="Paper size for printing">
-            {(Object.keys(PAPERS) as Paper[]).map((p) => <option key={p} value={p}>{PAPERS[p].label}</option>)}
-          </Select>
-          <Button variant="secondary" onClick={() => print(['ORIGINAL FOR RECIPIENT'])} title="Print or save only the original copy, for the client"><Printer className="h-4 w-4" />Original</Button>
-          <Button variant="secondary" onClick={() => print(['DUPLICATE FOR SUPPLIER'])} title="Print or save only the duplicate copy, for Prisim's records"><Printer className="h-4 w-4" />Duplicate</Button>
-          <Button variant="secondary" onClick={() => print(COPIES)} title="Both copies, one per page"><Printer className="h-4 w-4" />Both copies</Button>
+            ? <Button variant="secondary" onClick={restore}><RotateCcw className="h-4 w-4" />Restore</Button>
+            : <Button variant="secondary" onClick={() => setCancelling(true)}><Ban className="h-4 w-4" />Cancel invoice</Button>)}
+          <PrintButtons paper={paper} setPaper={setPaper} print={print} />
           <Button loading={saving} onClick={save}><Save className="h-4 w-4" />Save</Button>
         </div>
       </div>
+
+      {inv?.cancelled && (
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900 print:hidden">
+          <div className="min-w-0">
+            <p className="font-semibold">Cancelled{inv.cancelledAt ? ` on ${dayLabel(inv.cancelledAt)}` : ''} · not counted in any totals</p>
+            <p className="whitespace-pre-line break-words">Reason: {inv.cancelReason ?? 'not recorded'}</p>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => setCancelling(true)}><Pencil className="h-3.5 w-3.5" />{inv.cancelReason ? 'Edit reason' : 'Add reason'}</Button>
+        </div>
+      )}
 
       <div className="grid gap-5 xl:grid-cols-[minmax(0,27rem)_minmax(0,1fr)]">
         <div className="space-y-4 print:hidden">
@@ -697,41 +825,10 @@ function InvoiceEditor() {
                 </div>
               )}
 
-              <div>
-                <p className="mb-1 pt-1 text-sm font-semibold text-slate-800">Particulars</p>
-                <div className="space-y-2">
-                  {f.items.map((it, i) => (
-                    <div key={i} className="space-y-2 rounded-xl border border-slate-200 p-2.5">
-                      <div className="flex items-start gap-2">
-                        <span className="pt-2 text-xs font-semibold text-slate-400">{i + 1}</span>
-                        <Textarea rows={2} value={it.description} onChange={(e) => setItem(i, { description: e.target.value })} placeholder="e.g. Digital Marketing Handling" aria-label={`Item ${i + 1} description`} />
-                        {f.items.length > 1 && <button onClick={() => set({ items: f.items.filter((_, j) => j !== i) })} className="mt-1.5 rounded p-1 text-slate-400 hover:text-rose-600" aria-label={`Remove item ${i + 1}`}><X className="h-4 w-4" /></button>}
-                      </div>
-                      <div className="grid grid-cols-4 gap-2 pl-4">
-                        <Input value={it.hsn} onChange={(e) => setItem(i, { hsn: e.target.value })} placeholder="HSN/SAC" aria-label={`Item ${i + 1} HSN/SAC`} title="HSN/SAC" />
-                        <Input type="number" min={0} step="1" value={it.qty} onChange={(e) => setItem(i, { qty: e.target.value })} placeholder="Qty" aria-label={`Item ${i + 1} quantity`} title="Quantity" />
-                        <Input value={it.unit} onChange={(e) => setItem(i, { unit: e.target.value })} placeholder="per (Nos)" aria-label={`Item ${i + 1} unit`} title="Unit (per)" />
-                        <Input type="number" min={0} step="0.01" value={it.rate} onChange={(e) => setItem(i, { rate: e.target.value })} placeholder="Rate ₹" aria-label={`Item ${i + 1} rate`} title="Rate" />
-                      </div>
-                      <p className="pl-4 text-right text-xs tabular-nums text-slate-500">Amount ₹{amt((Number(it.qty) || 0) * (Number(it.rate) || 0))}</p>
-                    </div>
-                  ))}
-                </div>
-                <p className="mt-1 text-xs text-slate-500">Quantity and rate print only when there's a unit or a quantity other than 1.</p>
-                <Button size="sm" variant="secondary" className="mt-2" onClick={() => set({ items: [...f.items, { description: '', hsn: settings.data!.defaultHsn, qty: '1', unit: '', rate: '' }] })}><Plus className="h-3.5 w-3.5" />Add item</Button>
-              </div>
+              <ItemsEditor items={f.items} onChange={(items) => set({ items })} defaultHsn={settings.data.defaultHsn} />
               <Field label="Discount (₹)"><Input type="number" min={0} step="0.01" value={f.discount} onChange={(e) => set({ discount: e.target.value })} className="w-40" /></Field>
 
-              <details className="rounded-xl border border-slate-200 px-3 py-2">
-                <summary className="cursor-pointer text-sm font-semibold text-slate-800">Other details (delivery note, order no., dispatch…)</summary>
-                <div className="mt-3 grid grid-cols-2 gap-3">
-                  {EXTRA_FIELDS.map(([k, label]) => (
-                    <Field key={k} label={label} className={k === 'termsOfDelivery' ? 'col-span-2' : undefined}>
-                      <Input value={f.extra[k] ?? ''} onChange={(e) => set({ extra: { ...f.extra, [k]: e.target.value } })} />
-                    </Field>
-                  ))}
-                </div>
-              </details>
+              <ExtraFields extra={f.extra} onChange={(extra) => set({ extra })} />
               <Field label="Declaration / terms (optional)" hint="One per line. Printed beside the signature."><Textarea rows={3} value={f.terms} onChange={(e) => set({ terms: e.target.value })} /></Field>
               <Field label="Client project (optional)">
                 <Select value={f.projectId} onChange={(e) => set({ projectId: e.target.value })}>
@@ -745,7 +842,7 @@ function InvoiceEditor() {
 
           {inv && (
             <Card title="Payments received" actions={!inv.cancelled && inv.balance > 0 && <Button size="sm" onClick={() => setPaying(true)}><Plus className="h-3.5 w-3.5" />Record payment</Button>}>
-              {!inv.payments.length ? <p className="p-4 text-sm text-slate-500">No payments yet. Balance due {rupees(inv.balance)}.</p> : (
+              {!inv.payments.length ? <p className="p-4 text-sm text-slate-500">No payments yet. {inv.cancelled ? 'Nothing is due: this invoice is cancelled.' : `Balance due ${rupees(inv.balance)}.`}</p> : (
                 <ul className="divide-y divide-slate-100">
                   {inv.payments.map((p) => (
                     <li key={p.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
@@ -755,7 +852,7 @@ function InvoiceEditor() {
                       <button onClick={() => removePayment(p.id)} className="rounded p-1 text-slate-400 hover:text-rose-600" aria-label="Remove payment"><Trash2 className="h-4 w-4" /></button>
                     </li>
                   ))}
-                  <li className="flex justify-between px-4 py-2.5 text-sm font-semibold"><span>Balance due</span><span className="tabular-nums">{rupees(inv.balance)}</span></li>
+                  <li className="flex justify-between px-4 py-2.5 text-sm font-semibold">{inv.cancelled ? <span>Cancelled: these payments are not counted in any totals</span> : <><span>Balance due</span><span className="tabular-nums">{rupees(inv.balance)}</span></>}</li>
                 </ul>
               )}
             </Card>
@@ -766,6 +863,7 @@ function InvoiceEditor() {
         <InvoicePrint inv={sheet} s={settings.data} copies={printing} paper={paper} />
       </div>
 
+      {cancelling && inv && <CancelInvoiceModal inv={inv} onClose={() => setCancelling(false)} onSave={cancelInvoice} />}
       {paying && inv && <PaymentModal title={`Payment for ${inv.number}`} max={inv.balance} onClose={() => setPaying(false)}
         onSave={async (b) => { const s = await api.post<Invoice>(`/accounting/invoices/${inv.id}/payments`, b); qc.setQueryData(['acct-invoice', id], s); refresh(); toast.success('Payment recorded'); }} />}
     </div>
@@ -774,7 +872,11 @@ function InvoiceEditor() {
 
 // ───────────────────────── The printed tax invoice ─────────────────────────
 
-type SheetInvoice = ReturnType<typeof toBody> & ReturnType<typeof totals> & { number: string; date: string; cancelled: boolean };
+export type SheetInvoice = ReturnType<typeof toBody> & ReturnType<typeof totals> & {
+  number: string; date: string; cancelled: boolean;
+  /** Prints as a purchase receipt: no GSTIN, GST, bank details or declaration. */
+  receipt?: boolean;
+};
 const sheetDate = (s?: string | null) => (s ? format(new Date(`${s}T12:00:00`), 'd-MMM-yy') : '');
 const pctLabel = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0$/, ''));
 const B = 'border-black';
@@ -789,7 +891,7 @@ function Box({ label, value, className }: { label: string; value?: ReactNode; cl
   );
 }
 
-function Party({ title, name, address, gstin, stateCode, extra }: { title?: string; name: string; address?: string; gstin?: string; stateCode?: string; extra?: ReactNode }) {
+function Party({ title, name, address, gstin, stateCode, extra, gap }: { title?: string; name: string; address?: string; gstin?: string; stateCode?: string; extra?: ReactNode; gap?: boolean }) {
   const st = stateOf(gstin, stateCode);
   return (
     <div className="text-[11px] leading-tight">
@@ -798,6 +900,7 @@ function Party({ title, name, address, gstin, stateCode, extra }: { title?: stri
       {address && <p className="whitespace-pre-line">{address}</p>}
       <table className="mt-0.5">
         <tbody>
+          {gap && <tr><td>&nbsp;</td></tr>}
           {gstin && <tr><td className="pr-2">GSTIN/UIN</td><td>: {gstin}</td></tr>}
           {st && <tr><td className="pr-2">State Name</td><td>: {GST_STATES[st] ?? st}, Code : {st}</td></tr>}
         </tbody>
@@ -809,7 +912,7 @@ function Party({ title, name, address, gstin, stateCode, extra }: { title?: stri
 
 /** The two copies a tax invoice is issued in, each printed on its own A4 page. */
 const COPIES = ['ORIGINAL FOR RECIPIENT', 'DUPLICATE FOR SUPPLIER'] as const;
-type Copy = (typeof COPIES)[number];
+export type Copy = (typeof COPIES)[number];
 const COPY_NAMES: Record<Copy, string> = { 'ORIGINAL FOR RECIPIENT': 'Original for Recipient', 'DUPLICATE FOR SUPPLIER': 'Duplicate for Supplier' };
 
 /** Paper sizes the invoice can print on, in millimetres. Each copy is fitted to one page. */
@@ -830,7 +933,7 @@ const PX_PER_MM = 96 / 25.4;
  * It is laid out off screen at the page's printable width, and any copy taller than a page is scaled down to fit it,
  * so every copy prints whole on its own page with nothing cut at the sides or bottom.
  */
-function InvoicePrint({ inv, s, copies, paper }: { inv: SheetInvoice; s: Settings; copies: readonly Copy[]; paper: Paper }) {
+export function InvoicePrint({ inv, s, copies, paper }: { inv: SheetInvoice; s: Settings; copies: readonly Copy[]; paper: Paper }) {
   const ref = useRef<HTMLDivElement>(null);
   const size = PAPERS[paper];
   const width = (size.w - 2 * MARGIN_MM) * PX_PER_MM;
@@ -891,16 +994,16 @@ function InvoiceSheet({ inv, s, copy, className }: { inv: SheetInvoice; s: Setti
     return { hsn, taxable, half: h, igst: ig, tax: r2(h * 2 + ig) };
   });
   const bank = s.bank;
-  const hasBank = !!(bank.accountNumber || bank.upiId);
+  const hasBank = !inv.receipt && !!(bank.accountNumber || bank.upiId);
   const cell = clsx('border-x', B, 'px-1');
   const units = new Set(inv.items.map((it) => it.unit ?? ''));
-  const qtyTotal = units.size === 1 && [...units][0] ? `${inv.items.reduce((a, it) => a + it.qty, 0)} ${[...units][0]}` : '';
+  const qtyTotal = !inv.receipt && units.size === 1 && [...units][0] ? `${inv.items.reduce((a, it) => a + it.qty, 0)} ${[...units][0]}` : '';
 
   return (
     <div className={clsx('invoice-copy relative mx-auto w-full max-w-[794px] bg-white px-6 pb-4 pt-5 text-black shadow-card print:w-full print:px-0 print:pt-0 print:shadow-none', className)} style={{ fontFamily: 'Arial, Helvetica, sans-serif' }}>
       {inv.cancelled && <div className="pointer-events-none absolute inset-0 flex items-center justify-center"><span className="-rotate-12 rounded border-4 border-rose-500/60 px-6 py-2 text-5xl font-bold text-rose-500/60">CANCELLED</span></div>}
       <div className="relative mb-0.5 text-center">
-        <span className="text-[15px] font-bold">Tax Invoice</span>
+        <span className="text-[15px] font-bold">{inv.receipt ? 'Receipt' : 'Tax Invoice'}</span>
         <span className="absolute right-0 top-0.5 text-[10px] italic">({copy})</span>
       </div>
 
@@ -910,7 +1013,7 @@ function InvoiceSheet({ inv, s, copy, className }: { inv: SheetInvoice; s: Setti
         <tbody>
           <tr>
             <td rowSpan={3} className={clsx('border px-1 py-0.5 align-top', B)}>
-              <Party name={s.companyName} address={s.address} gstin={s.gstin} stateCode={s.stateCode}
+              <Party name={s.companyName} address={s.address} gstin={inv.receipt ? undefined : s.gstin} gap={inv.receipt} stateCode={s.stateCode}
                 extra={<>{s.phone && <p>Contact : {s.phone}</p>}{s.email && <p>E-Mail : {s.email}</p>}</>} />
             </td>
             <Box label="Invoice No." value={inv.number} />
@@ -1056,7 +1159,7 @@ function InvoiceSheet({ inv, s, copy, className }: { inv: SheetInvoice; s: Setti
           </div>
         </div>
       </div>
-      <p className="mt-1 text-center text-[10px]">This is a Computer Generated Invoice</p>
+      <p className="mt-1 text-center text-[10px]">This is a Computer Generated {inv.receipt ? 'Receipt' : 'Invoice'}</p>
     </div>
   );
 }

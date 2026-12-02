@@ -51,6 +51,7 @@ model User {
   acctExpensesReviewed  AcctExpense[]        @relation("AcctExpenseReviewer")
   acctProjectsCreated   AcctProject[]        @relation("AcctProjectCreator")
   acctInvoicesCreated   AcctInvoice[]        @relation("AcctInvoiceCreator")
+  acctReceiptsCreated   AcctPurchaseReceipt[] @relation("AcctPurchaseReceiptCreator")
   messagesSent          Message[]            @relation("MessageSender")
   messagesReceived      Message[]            @relation("MessageRecipient")
   messageReads          MessageRead[]
@@ -63,6 +64,8 @@ model User {
   feedbackResponses     FeedbackResponse[]
   attachments           Attachment[]
   notifications         Notification[]
+  announcementsSent     Announcement[]       @relation("AnnouncementSender")
+  announcementsReceived AnnouncementRecipient[]
   auditLogs             AuditLog[]
   clientsCreated        Client[]             @relation("ClientCreator")
   clientWorkCreated     ClientWork[]         @relation("ClientWorkCreator")
@@ -631,6 +634,7 @@ model Client {
   quotations       Quotation[]
   acctProjects     AcctProject[]
   acctInvoices     AcctInvoice[]
+  acctReceipts     AcctPurchaseReceipt[]
   acctInvoiceFiles AcctInvoiceFile[]
   acctExpenses     AcctExpense[]
   seoAccounts      SeoAccount[]
@@ -726,6 +730,35 @@ model Notification {
 
   @@index([userId, readAt, createdAt])
   @@map("notifications")
+}
+
+/// A message from a Super Admin to everyone, which each person has to acknowledge.
+model Announcement {
+  id          String                  @id @default(uuid()) @db.Uuid
+  title       String
+  message     String
+  senderId    String                  @db.Uuid
+  sender      User                    @relation("AnnouncementSender", fields: [senderId], references: [id])
+  /// Set when it was sent by mistake: nobody is asked to acknowledge it any more.
+  withdrawnAt DateTime?
+  recipients  AnnouncementRecipient[]
+  createdAt   DateTime                @default(now())
+
+  @@index([createdAt])
+  @@map("announcements")
+}
+
+/// One person who was sent an announcement, fixed at the moment it was sent.
+model AnnouncementRecipient {
+  announcementId String       @db.Uuid
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  userId         String       @db.Uuid
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  acknowledgedAt DateTime?
+
+  @@id([announcementId, userId])
+  @@index([userId, acknowledgedAt])
+  @@map("announcement_recipients")
 }
 
 model IntegrationConfig {
@@ -1290,6 +1323,9 @@ model AcctInvoice {
   projectId     String?              @db.Uuid
   project       AcctProject?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
   cancelled     Boolean              @default(false)
+  /// Why it was cancelled. Required when cancelling; empty on invoices cancelled before this was asked for.
+  cancelReason  String?
+  cancelledAt   DateTime?
   payments      AcctInvoicePayment[]
   createdById   String               @db.Uuid
   createdBy     User                 @relation("AcctInvoiceCreator", fields: [createdById], references: [id])
@@ -1300,6 +1336,32 @@ model AcctInvoice {
   @@index([clientId])
   @@index([projectId])
   @@map("acct_invoices")
+}
+
+/// A purchase receipt: the invoice layout without GST. Not counted in invoice totals or reports.
+model AcctPurchaseReceipt {
+  id            String   @id @default(uuid()) @db.Uuid
+  /// e.g. 2026-27/N1
+  number        String   @unique
+  date          DateTime @db.Date
+  clientId      String?  @db.Uuid
+  client        Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  clientName    String
+  /// clientDetails, items, notes, extra and shipTo are as on AcctInvoice.
+  clientDetails Json
+  items         Json
+  notes         String?
+  extra         Json?
+  shipTo        Json?
+  cancelled     Boolean  @default(false)
+  createdById   String   @db.Uuid
+  createdBy     User     @relation("AcctPurchaseReceiptCreator", fields: [createdById], references: [id])
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([date])
+  @@index([clientId])
+  @@map("acct_purchase_receipts")
 }
 
 model AcctInvoiceFile {

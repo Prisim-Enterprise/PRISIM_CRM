@@ -6,7 +6,7 @@ import { SpeedInsights } from '@vercel/speed-insights/react';
  * otherwise its real ids are sent to Vercel.
  */
 const RECORD_PAGES =
-  /^\/(leads|clients|feedback|quotations|payslips|accounting\/(?:projects|invoices|client-analysis|payroll\/(?:runs|payslips)))\/[^/]+/i;
+  /^\/(leads|clients|feedback|quotations|payslips|accounting\/(?:projects|invoices|purchase-receipts|client-analysis|payroll\/(?:runs|payslips)))\/[^/]+/i;
 
 const toRoute = (pathname: string) => pathname.replace(RECORD_PAGES, '/$1/[id]');
 

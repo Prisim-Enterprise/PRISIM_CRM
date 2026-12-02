@@ -6,12 +6,13 @@ import {
   LayoutDashboard, Users, CalendarClock, KanbanSquare, MessageSquareText, Shield, Plug, ScrollText,
   Bell, BellRing, LogOut, Menu, UserCog, Volume2, VolumeX, X, Archive,
   Building2, Clapperboard, TrendingUp, MessagesSquare, BarChart3, Calculator, ChevronDown, FileText,
-  ReceiptText,
+  ReceiptText, Megaphone,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ago } from '../lib/format';
 import { Avatar } from './ui';
+import { AnnouncementGate } from './AnnouncementGate';
 import { ChatPopups } from './ChatPopups';
 import { desktopPermission, notifyDesktop, requestDesktop } from '../lib/desktopNotify';
 import { LOUD_TYPES, playAlertSound, setSoundEnabled, soundEnabled, unlockSoundOnFirstGesture } from '../lib/alertSound';
@@ -44,7 +45,8 @@ function NotificationBell() {
     for (const n of data.items) {
       if (seen.current.has(n.id)) continue;
       seen.current.add(n.id);
-      if (n.readAt) continue;
+      // Announcements have their own window, sound and desktop alert.
+      if (n.readAt || n.type === 'announcement') continue;
       notifyDesktop(n.title, { body: n.body ?? undefined, tag: `alert-${n.id}`, onClick: () => openItem(n) });
       if (LOUD_TYPES.has(n.type)) chime = true;
     }
@@ -87,8 +89,8 @@ function NotificationBell() {
           <div className="scroll-thin max-h-[60vh] overflow-y-auto">
             {!data?.items.length && <p className="px-4 py-8 text-center text-sm text-slate-500">You're all caught up.</p>}
             {data?.items.map((n) => (
-              <button key={n.id} onClick={() => openItem(n)} className={clsx('block w-full border-b border-slate-50 px-4 py-2.5 text-left hover:bg-slate-50', !n.readAt && 'bg-indigo-50/60')}>
-                <p className={clsx('text-sm', !n.readAt ? 'font-semibold text-slate-900' : 'text-slate-700')}>{n.title}</p>
+              <button key={n.id} onClick={() => openItem(n)} className={clsx('block w-full border-b border-slate-50 px-4 py-2.5 text-left hover:bg-slate-50', !n.readAt && 'bg-indigo-50/60', n.type === 'announcement' && 'border-l-4 border-l-indigo-500')}>
+                <p className={clsx('text-sm', !n.readAt ? 'font-semibold text-slate-900' : 'text-slate-700')}>{n.type === 'announcement' && <Megaphone className="mr-1.5 inline h-4 w-4 text-indigo-600" aria-label="Announcement" />}{n.title}</p>
                 {n.body && <p className="mt-0.5 line-clamp-2 text-xs text-slate-500">{n.body}</p>}
                 <p className="mt-0.5 text-[11px] text-slate-400">{ago(n.createdAt)}</p>
               </button>
@@ -184,6 +186,7 @@ export default function Layout() {
     { to: '/chat', label: 'Team chat', icon: MessagesSquare, badge: micUnread.data?.count },
     ...(can('reports.view.all') ? [{ to: '/reports', label: 'Reports', icon: BarChart3 }] : []),
     ...(can('quotations.manage') ? [{ to: '/quotations', label: 'Quotations', icon: FileText }] : []),
+    { to: '/announcements', label: 'Announcements', icon: Megaphone },
     { to: '/feedback', label: 'Feedback & Queries', icon: MessageSquareText },
     ...(myPayslips.data?.length ? [{ to: '/payslips', label: 'My payslips', icon: ReceiptText }] : []),
   ].filter((i) => canOpen(allowed, i.to));
@@ -261,6 +264,7 @@ export default function Layout() {
         <main className="scroll-thin min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 print:overflow-visible print:p-0">
           <div className="mx-auto max-w-[1400px]"><Outlet /></div>
           <ChatPopups />
+          <AnnouncementGate />
         </main>
       </div>
     </div>

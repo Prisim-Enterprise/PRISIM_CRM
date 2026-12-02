@@ -1,12 +1,12 @@
 /**
  * Roles that only open a few pages. Someone whose every role is listed here sees just those pages
- * (plus their own profile and payslips); anyone with another role as well sees the full app.
+ * (plus announcements, and their own profile and payslips); anyone with another role as well sees the full app.
  * What they can see on those pages still comes from their permissions.
  */
 const LIMITED_ROLES: Record<string, string[]> = {
   video_editor: ['/tasks', '/media'],
 };
-const ALWAYS = ['/profile', '/payslips'];
+const ALWAYS = ['/profile', '/payslips', '/announcements'];
 
 /** The pages this person may open, or null when they are not limited. */
 export function allowedPages(roles: string[] | undefined): string[] | null {

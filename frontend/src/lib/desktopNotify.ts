@@ -19,12 +19,13 @@ export const pageInView = () => document.visibilityState === 'visible' && docume
 
 /**
  * Shows a computer notification if allowed and the CRM isn't in view.
+ * `sticky` keeps it on screen until clicked or closed, where the computer allows it.
  * `tag` stops the same alert from showing twice; clicking it brings the CRM forward and runs onClick.
  */
-export function notifyDesktop(title: string, opts: { body?: string; tag: string; onClick?: () => void }) {
+export function notifyDesktop(title: string, opts: { body?: string; tag: string; sticky?: boolean; onClick?: () => void }) {
   if (!desktopSupported() || Notification.permission !== 'granted' || pageInView()) return false;
   try {
-    const n = new Notification(title, { body: opts.body, tag: opts.tag, icon: '/favicon-192.png', badge: '/favicon-48.png' });
+    const n = new Notification(title, { body: opts.body, tag: opts.tag, requireInteraction: opts.sticky, icon: '/favicon-192.png', badge: '/favicon-48.png' });
     n.onclick = () => { window.focus(); opts.onClick?.(); n.close(); };
     return true;
   } catch {

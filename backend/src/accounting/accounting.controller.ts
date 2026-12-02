@@ -5,7 +5,7 @@ import { FileUpload } from '../common/file-upload';
 import { AuthUser, CurrentUser, RequireAny } from '../common/current-user';
 import {
   AnalysisQuery, CategoryDto, DeleteManyDto, ExpenseDto, ExpenseQuery, InvoiceDto, InvoiceFileDetailsDto, InvoiceQuery, LedgerQuery, MonthQuery, NextNumberQuery, PaymentDto, ProjectDto,
-  ProjectQuery, ReceiptParams, ReviewDto, SettingsDto, UpdateCategoryDto, UpdateExpenseDto, UpdateInvoiceDto, UpdateProjectDto,
+  ProjectQuery, ReceiptDto, ReceiptParams, ReviewDto, SettingsDto, UpdateCategoryDto, UpdateExpenseDto, UpdateInvoiceDto, UpdateProjectDto, UpdateReceiptDto,
 } from './dto';
 import { AccountingSettingsService } from './settings.service';
 import { AnalysisService } from './analysis.service';
@@ -13,6 +13,7 @@ import { ExpensesService } from './expenses.service';
 import { InvoicesService } from './invoices.service';
 import { LedgerService } from './ledger.service';
 import { ProjectsService } from './projects.service';
+import { ReceiptsService } from './receipts.service';
 import { MANAGE, MAX_INVOICE_FILE_BYTES, MAX_RECEIPT_BYTES } from './shared';
 
 // Routes without @RequireAny(MANAGE) are open to anyone who can submit expenses; the
@@ -24,6 +25,7 @@ export class AccountingController {
   constructor(
     private cfg: AccountingSettingsService, private expenses: ExpensesService, private projects: ProjectsService,
     private invoices: InvoicesService, private ledgerSvc: LedgerService, private analysis: AnalysisService,
+    private receipts: ReceiptsService,
   ) {}
 
   @Get('settings') @RequireAny(MANAGE) settings() { return this.cfg.settings(); }
@@ -90,4 +92,11 @@ export class AccountingController {
   @Delete('invoices/:id') @RequireAny(MANAGE) removeInvoice(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.invoices.removeInvoice(u, id); }
   @Post('invoices/:id/payments') @RequireAny(MANAGE) addInvoicePayment(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PaymentDto) { return this.invoices.addInvoicePayment(u, id, dto); }
   @Delete('invoice-payments/:id') @RequireAny(MANAGE) removeInvoicePayment(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.invoices.removeInvoicePayment(u, id); }
+
+  @Get('purchase-receipts') @RequireAny(MANAGE) listPurchaseReceipts() { return this.receipts.list(); }
+  @Get('purchase-receipts/next-number') @RequireAny(MANAGE) nextReceiptNumber(@Query() q: NextNumberQuery) { return this.receipts.nextNumber(q.date?.slice(0, 10)); }
+  @Get('purchase-receipts/:id') @RequireAny(MANAGE) getPurchaseReceipt(@Param('id', ParseUUIDPipe) id: string) { return this.receipts.get(id); }
+  @Post('purchase-receipts') @RequireAny(MANAGE) createPurchaseReceipt(@CurrentUser() u: AuthUser, @Body() dto: ReceiptDto) { return this.receipts.create(u, dto); }
+  @Patch('purchase-receipts/:id') @RequireAny(MANAGE) updatePurchaseReceipt(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateReceiptDto) { return this.receipts.update(u, id, dto); }
+  @Delete('purchase-receipts/:id') @RequireAny(MANAGE) removePurchaseReceipt(@CurrentUser() u: AuthUser, @Param('id', ParseUUIDPipe) id: string) { return this.receipts.remove(u, id); }
 }

@@ -10,6 +10,7 @@ import {
   AccountingGate, ClientAnalysis, ClientDetailAnalysis, ClientRow, dayLabel, downloadCsv, Expense, INVOICE_STATUS, isoDay, monthLabel, MonthRow, pct,
   Preset, PRESETS, presetRange, PROJECT_STATUS, rupees, rupeesShort, useSettings,
 } from './shared';
+import { CancelReason } from './CancelledInvoices';
 import { ExpenseModal, ExpenseTable } from './Expenses';
 
 // Colours validated with the dataviz palette checker (CVD-safe; a table backs every chart).
@@ -262,7 +263,7 @@ function Detail() {
         <p className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">Project figures are for the whole project, not just this period.</p>
       </Card>
 
-      <Card title={`Invoices (${d.invoices.length})`}>
+      <Card title={`Invoices (${d.invoices.filter((i) => !i.cancelled).length})`}>
         {!d.invoices.length ? <p className="p-4 text-sm text-slate-500">No invoices for this client.</p> : (
           <Table>
             <thead><tr><Th>Number</Th><Th>Date</Th><Th>Due</Th><Th className="text-right">Total</Th><Th className="text-right">Balance</Th><Th>Status</Th></tr></thead>
@@ -270,8 +271,8 @@ function Detail() {
               <tr key={i.id} className="hover:bg-slate-50">
                 <Td><Link to={`/accounting/invoices/${i.id}`} className="font-mono font-medium text-indigo-700 hover:underline">{i.number}</Link></Td>
                 <Td>{dayLabel(i.date)}</Td><Td>{dayLabel(i.dueDate)}</Td>
-                <Td className="text-right tabular-nums">{rupees(i.total)}</Td><Td className="text-right tabular-nums">{rupees(i.balance)}</Td>
-                <Td><Badge className={INVOICE_STATUS[i.status].color}>{INVOICE_STATUS[i.status].label}</Badge></Td>
+                <Td className={clsx('text-right tabular-nums', i.cancelled && 'text-slate-400 line-through')}>{rupees(i.total)}</Td><Td className="text-right tabular-nums">{i.cancelled ? '—' : rupees(i.balance)}</Td>
+                <Td><Badge className={INVOICE_STATUS[i.status].color}>{INVOICE_STATUS[i.status].label}</Badge><CancelReason inv={i} /></Td>
               </tr>
             ))}</tbody>
           </Table>

@@ -59,7 +59,7 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
 const person = { select: { id: true, fullName: true } } as const;
 
 type Item = { title: string; points: string[]; qty: string; amount: number };
-function totals(items: Item[], gstRate: number) {
+export function totals(items: Item[], gstRate: number) {
   const subtotal = round2(items.reduce((a, i) => a + Number(i.amount || 0), 0));
   const gst = round2((subtotal * gstRate) / 100);
   return { subtotal, gst, total: round2(subtotal + gst) };

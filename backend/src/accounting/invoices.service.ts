@@ -9,7 +9,7 @@ import { compressForStorage, sniffType } from '../common/compress';
 import { InvoiceDto, InvoiceFileDetailsDto, InvoiceQuery, PaymentDto, UpdateInvoiceDto } from './dto';
 import { AccountingSettingsService } from './settings.service';
 import {
-  assertClientExists, assertProjectExists, day, INVOICE_FILE_TYPES, invoiceInclude, invoicePrefix, iso, MAX_INVOICE_FILE_BYTES,
+  assertClientExists, assertProjectExists, cancelFields, day, INVOICE_FILE_TYPES, invoiceInclude, invoicePrefix, iso, MAX_INVOICE_FILE_BYTES,
   invoiceStatus, nextInvoiceSequence, num, r2, shapeInvoice, today,
 } from './shared';
 
@@ -32,6 +32,26 @@ export function shapeInvoiceFile<T extends InvoiceFileRow>(f: T, todayKey = toda
     ...f, invoiceDate: iso(f.invoiceDate), dueDate, amount: total, amountReceived: paid,
     balance: total == null ? null : r2(Math.max(0, total - paid)),
     status: total == null ? null : invoiceStatus(false, total, paid, dueDate, todayKey),
+  };
+}
+
+/** The fields invoices and purchase receipts share, tidied for saving. Anything not sent stays as it is. */
+export function documentData(dto: Pick<UpdateInvoiceDto, 'date' | 'clientId' | 'clientName' | 'clientDetails' | 'items' | 'extra' | 'shipTo' | 'notes'>) {
+  const cd = dto.clientDetails;
+  return {
+    date: dto.date ? day(dto.date) : undefined, clientId: dto.clientId, clientName: dto.clientName?.trim(),
+    clientDetails: cd ? ({
+      contactPerson: cd.contactPerson?.trim() ?? '', phone: cd.phone?.trim() ?? '', email: cd.email?.trim() ?? '',
+      gstin: (cd.gstin ?? '').trim().toUpperCase(), address: cd.address?.trim() ?? '', stateCode: cd.stateCode ?? '',
+    } as Prisma.InputJsonValue) : undefined,
+    items: dto.items ? (dto.items.map((i) => ({
+      description: i.description.trim(), hsn: (i.hsn ?? '').trim().toUpperCase(), qty: i.qty, unit: (i.unit ?? '').trim(), rate: i.rate,
+    })) as unknown as Prisma.InputJsonValue) : undefined,
+    extra: dto.extra ? (Object.fromEntries(Object.entries(dto.extra).map(([k, v]) => [k, String(v ?? '').trim()]).filter(([, v]) => v)) as Prisma.InputJsonValue) : undefined,
+    shipTo: dto.shipTo === undefined ? undefined : dto.shipTo === null ? Prisma.DbNull : ({
+      name: dto.shipTo.name.trim(), address: dto.shipTo.address?.trim() ?? '', gstin: (dto.shipTo.gstin ?? '').trim().toUpperCase(), stateCode: dto.shipTo.stateCode ?? '',
+    } as Prisma.InputJsonValue),
+    notes: dto.notes === undefined ? undefined : dto.notes?.trim() || null,
   };
 }
 
@@ -67,24 +87,11 @@ export class InvoicesService {
   }
 
   private invoiceData(dto: UpdateInvoiceDto) {
-    const cd = dto.clientDetails;
     return {
-      date: dto.date ? day(dto.date) : undefined, dueDate: dto.dueDate === undefined ? undefined : dto.dueDate ? day(dto.dueDate) : null,
-      clientId: dto.clientId, clientName: dto.clientName?.trim(),
-      clientDetails: cd ? ({
-        contactPerson: cd.contactPerson?.trim() ?? '', phone: cd.phone?.trim() ?? '', email: cd.email?.trim() ?? '',
-        gstin: (cd.gstin ?? '').trim().toUpperCase(), address: cd.address?.trim() ?? '', stateCode: cd.stateCode ?? '',
-      } as Prisma.InputJsonValue) : undefined,
-      items: dto.items ? (dto.items.map((i) => ({
-        description: i.description.trim(), hsn: (i.hsn ?? '').trim().toUpperCase(), qty: i.qty, unit: (i.unit ?? '').trim(), rate: i.rate,
-      })) as unknown as Prisma.InputJsonValue) : undefined,
-      extra: dto.extra ? (Object.fromEntries(Object.entries(dto.extra).map(([k, v]) => [k, String(v ?? '').trim()]).filter(([, v]) => v)) as Prisma.InputJsonValue) : undefined,
-      shipTo: dto.shipTo === undefined ? undefined : dto.shipTo === null ? Prisma.DbNull : ({
-        name: dto.shipTo.name.trim(), address: dto.shipTo.address?.trim() ?? '', gstin: (dto.shipTo.gstin ?? '').trim().toUpperCase(), stateCode: dto.shipTo.stateCode ?? '',
-      } as Prisma.InputJsonValue),
-      discount: dto.discount, gstRate: dto.gstRate, notes: dto.notes === undefined ? undefined : dto.notes?.trim() || null,
+      ...documentData(dto), dueDate: dto.dueDate === undefined ? undefined : dto.dueDate ? day(dto.dueDate) : null,
+      discount: dto.discount, gstRate: dto.gstRate,
       terms: dto.terms ? dto.terms.map((t) => t.trim()).filter(Boolean) : undefined,
-      preparedBy: dto.preparedBy === undefined ? undefined : dto.preparedBy?.trim() || null, projectId: dto.projectId, cancelled: dto.cancelled,
+      preparedBy: dto.preparedBy === undefined ? undefined : dto.preparedBy?.trim() || null, projectId: dto.projectId,
     };
   }
 
@@ -135,14 +142,16 @@ export class InvoicesService {
   async updateInvoice(u: AuthUser, id: string, dto: UpdateInvoiceDto) {
     const before = await this.prisma.acctInvoice.findUnique({ where: { id } });
     if (!before) throw new NotFoundException('Invoice not found');
+    const cancel = cancelFields(before, dto);
     await assertClientExists(this.prisma, dto.clientId);
     await assertProjectExists(this.prisma, dto.projectId);
     try {
-      const i = await this.prisma.acctInvoice.update({ where: { id }, data: { ...this.invoiceData(dto), number: dto.number?.trim() }, include: invoiceInclude });
+      const i = await this.prisma.acctInvoice.update({ where: { id }, data: { ...this.invoiceData(dto), ...cancel, number: dto.number?.trim() }, include: invoiceInclude });
       const shaped = shapeInvoice(i, await this.cfg.settings());
       await this.audit.record({
         actorId: u.id, action: dto.cancelled !== undefined && dto.cancelled !== before.cancelled ? (dto.cancelled ? 'accounting.invoice_cancelled' : 'accounting.invoice_restored') : 'accounting.invoice_updated',
-        entityType: 'acct_invoice', entityId: id, before: { number: before.number }, after: { number: i.number, total: shaped.total },
+        entityType: 'acct_invoice', entityId: id, before: { number: before.number, ...(before.cancelReason ? { cancelReason: before.cancelReason } : {}) },
+        after: { number: i.number, total: shaped.total, ...(i.cancelReason ? { cancelReason: i.cancelReason } : {}) },
       });
       return shaped;
     } catch (e) {

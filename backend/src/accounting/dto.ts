@@ -201,7 +201,6 @@ export class InvoiceDto {
   @IsArray() @ArrayMaxSize(30) @IsString({ each: true }) @MaxLength(600, { each: true }) terms: string[];
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(120) preparedBy?: string | null;
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() projectId?: string | null;
-  @IsOptional() @IsBoolean() cancelled?: boolean;
   @IsOptional() @ValidateNested() @Type(() => InvoiceExtraDto) extra?: InvoiceExtraDto;
   @IsOptional() @ValidateIf((_, v) => v !== null) @ValidateNested() @Type(() => ShipToDto) shipTo?: ShipToDto | null;
 }
@@ -220,8 +219,34 @@ export class UpdateInvoiceDto {
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(120) preparedBy?: string | null;
   @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() projectId?: string | null;
   @IsOptional() @IsBoolean() cancelled?: boolean;
+  /** Needed when cancelling. Sent again with cancelled: true, it corrects the saved reason. */
+  @IsOptional() @IsString() @MaxLength(500) cancelReason?: string;
   @IsOptional() @ValidateNested() @Type(() => InvoiceExtraDto) extra?: InvoiceExtraDto;
   @IsOptional() @ValidateIf((_, v) => v !== null) @ValidateNested() @Type(() => ShipToDto) shipTo?: ShipToDto | null;
+}
+/** A purchase receipt: no GST, discount, due date or terms. */
+export class ReceiptDto {
+  @IsOptional() @Matches(/^[A-Za-z0-9/_-]{1,30}$/, { message: 'Receipt number can use letters, numbers and / - _' }) number?: string;
+  @IsDateString() date: string;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() clientId?: string | null;
+  @IsString() @MinLength(2) @MaxLength(200) clientName: string;
+  @ValidateNested() @Type(() => ClientDetailsDto) clientDetails: ClientDetailsDto;
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => InvoiceItemDto) items: InvoiceItemDto[];
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(2000) notes?: string | null;
+  @IsOptional() @ValidateNested() @Type(() => InvoiceExtraDto) extra?: InvoiceExtraDto;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @ValidateNested() @Type(() => ShipToDto) shipTo?: ShipToDto | null;
+}
+export class UpdateReceiptDto {
+  @IsOptional() @Matches(/^[A-Za-z0-9/_-]{1,30}$/, { message: 'Receipt number can use letters, numbers and / - _' }) number?: string;
+  @IsOptional() @IsDateString() date?: string;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsUUID() clientId?: string | null;
+  @IsOptional() @IsString() @MinLength(2) @MaxLength(200) clientName?: string;
+  @IsOptional() @ValidateNested() @Type(() => ClientDetailsDto) clientDetails?: ClientDetailsDto;
+  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(50) @ValidateNested({ each: true }) @Type(() => InvoiceItemDto) items?: InvoiceItemDto[];
+  @IsOptional() @ValidateIf((_, v) => v !== null) @IsString() @MaxLength(2000) notes?: string | null;
+  @IsOptional() @ValidateNested() @Type(() => InvoiceExtraDto) extra?: InvoiceExtraDto;
+  @IsOptional() @ValidateIf((_, v) => v !== null) @ValidateNested() @Type(() => ShipToDto) shipTo?: ShipToDto | null;
+  @IsOptional() @IsBoolean() cancelled?: boolean;
 }
 /** The details of an uploaded invoice, so it lists and totals with the CRM's own invoices. */
 export class InvoiceFileDetailsDto {
